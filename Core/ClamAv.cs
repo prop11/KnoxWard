@@ -99,7 +99,9 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
     public async Task<string> Scan(string directory, CancellationToken cancellationToken = default)
     {
         await Prepare(_ => { }, cancellationToken).ConfigureAwait(false);
-        List<string> options = ["--recursive=yes", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--infected"];
+        List<string> options = ["--recursive=yes", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--infected",
+            // The stock limits stop at 100 MB, which large mods go past once unpacked
+            "--max-filesize=2000M", "--max-scansize=4000M", "--max-scantime=600000"];
         if (OperatingSystem.IsWindows() || databasePath is not null)
             options.Add($"--database={database}");
         options.Add(Path.GetFullPath(directory));

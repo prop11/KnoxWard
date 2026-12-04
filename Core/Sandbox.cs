@@ -36,9 +36,10 @@ public static class Sandbox
             Allow(plan.Code, sid, FileSystemRights.ReadAndExecute);
             Allow(plan.Cache, sid, FileSystemRights.Modify);
             SetLowIntegrity(plan.Cache);
-            var workshop = Path.Combine(plan.Cache, "Workshop");
-            if (Directory.Exists(workshop))
-                Allow(workshop, sid, FileSystemRights.ReadAndExecute, protect: true);
+            var mods = Path.Combine(plan.Cache, "mods");
+            if (Directory.Exists(mods))
+                foreach (var mod in Directory.EnumerateDirectories(mods))
+                    Allow(mod, sid, FileSystemRights.ReadAndExecute, protect: true);
             var temp = Path.Combine(plan.Cache, "Temp");
             Directory.CreateDirectory(temp);
             return StartProtected(plan, nativeSid, temp);

@@ -10,5 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />
     <Resource Include="Assets/checkpoint.png" />
+    <Resource Include="Assets/KnoxWard.ico" />
   </ItemGroup>
 </Project>

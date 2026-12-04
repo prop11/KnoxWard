@@ -10,10 +10,32 @@ public static class Inspection
 {
     private const long MaxEntry = 128 * 1024 * 1024;
     private const long MaxExpanded = 768 * 1024 * 1024;
+    private const int MaxPlaces = 60;
+    // Goes up when a report can show more, so saved reports get redone
+    internal const int Report = 2;
+    private const string Files = "Read or write files", Network = "Use the internet", Programs = "Start other programs",
+        Native = "Run native code", Settings = "Read environment variables", Code = "Change game or Java code";
+    private static readonly string[] NativeCalls = ["java/lang/System.load", "java/lang/System.loadLibrary", "java/lang/Runtime.load", "java/lang/Runtime.loadLibrary"];
+    // Names of XML features that only look like web addresses
+    private static readonly string[] NotSites = ["w3.org", "apache.org", "xml.org", "xmlconstants", "java.sun.com"];
+
+    /// <summary>The report as the player reads it: what the mod can do, and where.</summary>
+    public static string Describe(IEnumerable<Finding> findings, int places = 8)
+    {
+        var groups = findings.GroupBy(finding => finding.Access).Select(group =>
+        {
+            var known = group.Select(finding => finding.Evidence).Where(place => place.Length != 0).ToArray();
+            return group.Key + (known.Length == 0 ? group.Key is Files or Network ? "\n    location unknown" : "" : string.Concat(known.Take(places).Select(place => "\n    " + place)))
+                + (known.Length > places ? $"\n    and {known.Length - places} more" : "");
+        });
+        return string.Join("\n", groups);
+    }
 
     public static IReadOnlyList<Finding> Inspect(string root, CancellationToken cancellationToken = default)
     {
         var findings = new Dictionary<string, Finding>();
+        var paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hosts = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var expanded = 0L;
         foreach (var file in PackageFiles.List(root))
         {
@@ -21,7 +43,15 @@ public static class Inspection
             using var stream = File.OpenRead(file.Path);
             InspectStream(stream, file.Relative, 0);
         }
-        return findings.Values.OrderBy(finding => finding.Access).ToArray();
+        return findings.Values.OrderBy(finding => finding.Access).SelectMany(finding => finding.Access switch
+        {
+            Files when paths.Count != 0 => paths.OrderBy(Vague).Take(MaxPlaces).Select(place => finding with { Evidence = place }),
+            Network when hosts.Count != 0 => hosts.Take(MaxPlaces).Select(place => finding with { Evidence = place }),
+            _ => [finding]
+        }).ToArray();
+
+        // Places that name a real folder come first
+        static int Vague(string place) => place.StartsWith('<') || place.Contains(':') || place.StartsWith('/') ? 0 : place.StartsWith("...", StringComparison.Ordinal) ? 2 : 1;
 
         void Add(string access, string location, string evidence) => findings.TryAdd(access, new(access, location, evidence));
 
@@ -35,40 +65,45 @@ public static class Inspection
             if (BinaryPrimitives.ReadUInt32BigEndian(magic) == 0xCAFEBABE)
             {
                 var constants = JavaStrings(stream);
-                Consider("Files", "java/io/File", "java/nio/file/Files", "java/io/FileInputStream", "java/io/FileOutputStream");
-                Consider("Network", "java/net/Socket", "java/net/ServerSocket", "java/net/http/HttpClient", "java/net/HttpURLConnection", "java/net/URLConnection");
-                Consider("Process creation", "java/lang/ProcessBuilder");
-                if (constants.Contains("java/lang/Runtime") && constants.Contains("exec"))
-                    Add("Process creation", location, "Runtime.exec");
-                if (constants.Contains("java/lang/System") && (constants.Contains("loadLibrary") || constants.Contains("load")))
-                    Add("Native code", location, "System.load / loadLibrary");
-                Consider("Environment variables", "getenv");
-                if (!findings.ContainsKey("Referenced host"))
+                Consider(Files, "java/io/File", "java/nio/file/Files", "java/io/FileInputStream", "java/io/FileOutputStream");
+                Consider(Network, "java/net/Socket", "java/net/ServerSocket", "java/net/http/HttpClient", "java/net/HttpURLConnection", "java/net/URLConnection");
+                foreach (var value in constants)
+                    if (value.StartsWith("http", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+                        && (uri.Scheme is "http" or "https") && uri.Host.Contains('.') && !NotSites.Any(uri.Host.EndsWith))
+                        hosts.Add(uri.IdnHost);
+                HashSet<string> calls;
+                try
                 {
-                    var host = constants.Where(value => value.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                        .Select(value => Uri.TryCreate(value, UriKind.Absolute, out var uri) ? uri : null)
-                        .FirstOrDefault(uri => uri?.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(uri.Host));
-                    if (host is not null)
-                        Add("Referenced host", location, host.IdnHost);
+                    var content = new byte[stream.Length];
+                    stream.Position = 0;
+                    stream.ReadExactly(content);
+                    var places = new ClassPlaces(content);
+                    paths.UnionWith(places.Files);
+                    hosts.UnionWith(places.Network);
+                    calls = places.Calls;
                 }
-                if (!findings.ContainsKey("Referenced path"))
-                {
-                    var path = constants.FirstOrDefault(value => value.Length is > 3 and <= 240 && char.IsAsciiLetter(value[0])
-                        && value[1] == ':' && value[2] is '\\' or '/' && !value.Any(char.IsControl));
-                    if (path is not null)
-                        Add("Referenced path", location, path);
-                }
+                // Java won't run a class that is cut short
+                catch (Exception error) when (error is IndexOutOfRangeException or ArgumentException or OverflowException) { calls = []; }
+                if (constants.Contains("java/lang/ProcessBuilder") || calls.Contains("java/lang/Runtime.exec"))
+                    Add(Programs, location, "");
+                if (calls.Overlaps(NativeCalls))
+                    Add(Native, location, "");
+                if (calls.Contains("java/lang/System.getenv"))
+                    Add(Settings, location, "");
+                if (constants.Contains("java/lang/instrument/Instrumentation") || constants.Contains("sun/misc/Unsafe")
+                    || calls.Any(call => call.EndsWith(".defineClass", StringComparison.Ordinal)))
+                    Add(Code, location, "");
                 return;
 
                 void Consider(string access, params string[] patterns)
                 {
                     var match = patterns.FirstOrDefault(constants.Contains);
                     if (match is not null)
-                        Add(access, location, match);
+                        Add(access, location, "");
                 }
             }
             if ((magic[0] == 'M' && magic[1] == 'Z') || BinaryPrimitives.ReadUInt32BigEndian(magic) == 0x7F454C46)
-                Add("Native code", location, "Native executable or library header");
+                Add(Native, location, location[(location.LastIndexOfAny(['/', '\\']) + 1)..]);
             if (magic[0] != 'P' || magic[1] != 'K' || magic[2] != 3 || magic[3] != 4)
                 return;
             if (depth >= 4)

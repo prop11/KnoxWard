@@ -92,13 +92,19 @@ try
             test.Decide(entry, scanned, approve: true);
             testProfile.Enabled[entry.Mod.Key] = null;
         }
-        var verified = await test.Verify(testProfile, Console.WriteLine);
+        var verified = (await test.Verify(testProfile, Console.WriteLine)).Versions;
         var launch = GameLaunch.Prepare(test, testProfile, verified);
         Require(launch.Arguments.Any(arg => arg.StartsWith("-javaagent:", StringComparison.Ordinal)), "ZombieBuddy agent missing.");
         Require(File.ReadAllText(Path.Combine(launch.Cache, "mods", "default.txt")).Contains("RealLimbs", StringComparison.Ordinal), "Real Limbs missing.");
         Console.WriteLine($"PASS installed game and {installed.Mods.Count} detected mods; real ZombieBuddy and Real Limbs staged offline");
         return 0;
     }
+
+    const string flagged = "ClamAV flagged this package.\nC:\\KnoxWard\\incoming-1\\files\\42\\Example.jar: ";
+    Require(ScanIssue.Explain(flagged + "Heuristics.Limits.Exceeded.MaxFileSize FOUND\r\n") is var large && large.StartsWith("42/Example.jar is too big", StringComparison.Ordinal)
+        && large.Contains("No virus was found", StringComparison.Ordinal), "A file too big to scan was reported as a virus.");
+    Require(ScanIssue.Explain(flagged + "Win.Trojan.Agent-1 FOUND") is var virus && virus.StartsWith("ClamAV reports Win.Trojan.Agent-1 in 42/Example.jar.", StringComparison.Ordinal)
+        && !virus.Contains("No virus", StringComparison.Ordinal), "A detection was not reported clearly.");
 
     var antivirus = new FixtureAntivirus();
     var library = new Library(Path.Combine(root, "manager"), antivirus);
@@ -139,31 +145,66 @@ try
     Require(library.NeedsScan(example), "A mod that was never checked skipped its scan.");
     var first = await library.Refresh(example, _ => { });
     Require(!library.NeedsScan(example), "A checked mod would be scanned again.");
-    Require(first.Decision == VersionDecision.Pending && first.Findings.Any(finding => finding.Access == "Files"), "First install did not request review.");
+    Require(first.Decision == VersionDecision.Pending && first.Findings.Any(finding => finding.Access == "Read or write files"), "First install did not request review.");
     library.Decide(example, first, approve: true);
     await library.Refresh(example, _ => { });
     Require(antivirus.Scans == 1, "Unchanged content was scanned more than once.");
     WriteJar(modJar, "update", "", "java/net/Socket");
     var update = await library.Refresh(example, _ => { });
-    Require(update.Decision == VersionDecision.Pending && update.Digest != first.Digest && update.Findings.Any(finding => finding.Access == "Network"), "Update inherited approval or lost access evidence.");
+    Require(update.Decision == VersionDecision.Pending && update.Digest != first.Digest && update.Findings.Any(finding => finding.Access == "Use the internet"), "Update inherited approval or lost access evidence.");
     library.Decide(example, update, approve: false);
     var runtime = library.State.Entries["steam:3619862853:ZombieBuddy"];
     var runtimeVersion = await library.Refresh(runtime, _ => { });
     library.Decide(runtime, runtimeVersion, approve: true);
-    await ExpectAsync<InvalidDataException>(() => library.Verify(profile, _ => { }));
+    var refused = await library.Verify(profile, _ => { });
+    Require(refused.Versions.Count == 2 && refused.Skipped.Single() is { Refused: true, Review: null } && refused.Skipped[0].Entry == example,
+        "A mod the player refused was loaded, or stopped the others.");
+    library.Decide(runtime, runtimeVersion, approve: false);
     profile.Enabled[example.Mod.Key] = first.Digest;
-    var launchable = await library.Verify(profile, _ => { });
+    var orphaned = await library.Verify(profile, _ => { });
+    Require(orphaned.Skipped.Count == 2 && orphaned.Versions.Single().Mod.ModId == "LibraryMod", "A mod was loaded without the one it needs.");
+    library.Decide(runtime, runtimeVersion, approve: true);
+    profile.Enabled[example.Mod.Key] = first.Digest;
+    var launchable = (await library.Verify(profile, _ => { })).Versions;
     Require(launchable.Last().Digest == first.Digest, "Rollback did not use the approved copy.");
-    var plan = GameLaunch.Prepare(library, profile, launchable);
-    Require(plan.Arguments.Any(argument => argument.StartsWith("-javaagent:", StringComparison.Ordinal)) && !plan.Internet,
-        "Launch preparation missed the verified runtime or had Internet enabled by default.");
+    Directory.CreateDirectory(Path.Combine(home, "Lua"));
+    File.WriteAllText(Path.Combine(home, "options.ini"), "width=2560");
+    File.WriteAllText(Path.Combine(home, "Lua", "host.ini"), "private");
+    var plan = GameLaunch.Prepare(library, profile, launchable, home);
+    var options = Path.Combine(plan.Cache, "options.ini");
+    Require(File.ReadAllText(options) == "width=2560", "The game's settings did not reach the profile.");
+    Require(!File.Exists(Path.Combine(plan.Cache, "Lua", "host.ini")), "A private file was shared with the sandbox.");
+    File.WriteAllText(options, "width=1920");
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(File.ReadAllText(options) == "width=1920", "Settings changed inside the profile were lost.");
+    File.WriteAllText(Path.Combine(home, "options.ini"), "width=3840");
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(File.ReadAllText(options) == "width=3840", "Newer settings from the normal game were not picked up.");
+    Require(plan.Arguments.Any(argument => argument.EndsWith("ZombieBuddy.jar=prop_prefix=pzmanager.zb,policy=deny-new", StringComparison.Ordinal)),
+        "ZombieBuddy was not told to refuse Java mods that aren't allowed.");
+    var rules = File.ReadAllText(Path.Combine(plan.Cache, "zombiebuddy", "mod_approvals.json"));
+    Require(rules.Contains(library.JarHashes(first).Single(), StringComparison.Ordinal) && !rules.Contains(library.JarHashes(update).Single(), StringComparison.Ordinal),
+        "The list of allowed Java files is wrong.");
+    Require(!plan.Strict && plan.Image == game && plan.Arguments.Contains("-Dzomboid.steam=1") && !plan.Arguments.Contains("-nosteam"),
+        "The game does not run normally through Steam.");
     Require(File.ReadAllText(Path.Combine(plan.Cache, "mods", "default.txt")).Contains("mod = Example,", StringComparison.Ordinal), "The Build 42 mod list is missing a mod.");
     Require(File.Exists(Path.Combine(plan.Cache, "mods", "reset-mods-42_00.txt")), "Build 42 reset marker was not created.");
-    var itemMods = Path.Combine(plan.Cache, "Workshop", "1234", "Contents", "mods");
-    Require(Directory.EnumerateFiles(itemMods, "Example.jar", SearchOption.AllDirectories).Count() == 1, "Verified mod not staged.");
-    GameLaunch.StageGame(plan, _ => { });
-    Require(File.Exists(plan.Executable), "Private copy of the fixture game was not prepared.");
-    Require(Directory.Exists(Path.Combine(itemMods, "Example")), "The staged mod lost its folder name.");
+    var copies = Path.Combine(plan.Cache, "Workshop");
+    Require(File.Exists(Path.Combine(copies, "knoxward-1234", "Contents", "mods", "Example", "42", "Example.jar")), "The pinned version was not put in front of Steam's.");
+    Require(Directory.Exists(Path.Combine(copies, "knoxward-local", "Contents", "mods", "LibraryMod")), "A local mod is missing from the profile.");
+    Require(!Directory.Exists(Path.Combine(copies, "knoxward-3619862853")), "A Workshop mod Steam already provides was copied.");
+    Directory.CreateDirectory(Path.Combine(copies, "my-own-upload"));
+    File.WriteAllText(Path.Combine(plan.Cache, "mods", "note.txt"), "player's file");
+    profile.Strict = true;
+    var strictPlan = GameLaunch.Prepare(library, profile, launchable, home);
+    GameLaunch.StageGame(strictPlan, _ => { });
+    Require(File.Exists(strictPlan.Executable) && strictPlan.Image != game, "Private copy of the fixture game was not prepared.");
+    Require(File.Exists(Path.Combine(plan.Cache, "mods", "Example", "42", "Example.jar")) && strictPlan.Arguments.Contains("-nosteam")
+        && strictPlan.Arguments[strictPlan.Arguments.ToList().IndexOf("-modfolders") + 1] == "mods", "The sandboxed game can't find its mods.");
+    profile.Strict = false;
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(!Directory.Exists(Path.Combine(plan.Cache, "mods", "Example")) && Directory.Exists(Path.Combine(copies, "my-own-upload"))
+        && File.Exists(Path.Combine(plan.Cache, "mods", "note.txt")), "Old copies were left behind, or the player's own files were removed.");
     Require(plan.Arguments.Contains("zombie.gameStates.MainScreenState"), "A profile without PZO must use the game's main class.");
 
     File.WriteAllText(Path.Combine(game, "ProjectZomboid64.json"),
@@ -175,9 +216,9 @@ try
     optimised.Enabled["steam:3787481250:MPOptimizer"] = null;
     var engine = library.Resolve(optimised).Single(entry => entry.Mod.Kind == ModKind.Agent);
     await library.Refresh(library.State.Entries["steam:3787481250:MPOptimizer"], _ => { });
-    await ExpectAsync<InvalidDataException>(() => library.Verify(optimised, _ => { }));
+    Require((await library.Verify(optimised, _ => { })).Skipped.Single().Review == engine.Current, "The PZO engine did not ask for permission.");
     library.Decide(engine, engine.Current!, approve: true);
-    var tuned = GameLaunch.Prepare(library, optimised, await library.Verify(optimised, _ => { })).Arguments;
+    var tuned = GameLaunch.Prepare(library, optimised, (await library.Verify(optimised, _ => { })).Versions, home).Arguments;
     var entryPoint = tuned.ToList().IndexOf("com.pzoptimizer.PZOEntrypoint");
     Require(entryPoint > 0 && tuned[entryPoint - 1].Split(';')[0].EndsWith("PZOptimEngine.jar", StringComparison.Ordinal)
         && !tuned.Any(argument => argument.StartsWith("-javaagent:", StringComparison.Ordinal)), "PZO was not started from its own entry point.");
@@ -190,18 +231,23 @@ try
     await ExpectAsync<InvalidDataException>(() => library.Refresh(example, _ => { }));
     Require(example.Current is null && example.Issue is not null, "Blocked update was exposed as approved.");
     Require(!library.NeedsScan(example) && library.NeedsScan(example, retry: true), "A failed scan must be retried only on request.");
-    Require((await library.Verify(profile, _ => { })).Last().Digest == first.Digest, "A blocked update broke the verified rollback.");
+    var stops = Path.Combine(plan.Cache, "knoxward", "stopped.txt");
+    Require(File.ReadAllText(Path.Combine(plan.Cache, "knoxward", "mods.txt")).Contains("\tExample\n", StringComparison.Ordinal), "The in-game menu was not told about a mod.");
+    File.WriteAllText(stops, library.JarHashes(first).Single() + "\n");
+    Require((await library.Verify(profile, _ => { })).Skipped.Single().Refused && !File.Exists(stops), "A mod stopped in the game would load again.");
+    library.Decide(example, example.Revisions[first.Digest], approve: true);
+    Require((await library.Verify(profile, _ => { })).Versions.Last().Digest == first.Digest, "A blocked update broke the verified rollback.");
     profile.Enabled[example.Mod.Key] = null;
     var overrideDigest = library.SourceDigest(example);
     var scanCount = antivirus.Scans;
     var unscanned = await library.AllowWithoutScan(example, overrideDigest, _ => { });
     Require(unscanned.AntivirusSkipped && unscanned.Decision == VersionDecision.Approved && antivirus.Scans == scanCount,
         "Explicit bypass ran antivirus or was not recorded.");
-    Require((await library.Verify(profile, _ => { }, allowNewScans: false)).Last().Digest == overrideDigest,
+    Require((await library.Verify(profile, _ => { }, allowNewScans: false)).Versions.Last().Digest == overrideDigest,
         "Cannot use a confirmed bypass while paused.");
     WriteJar(modJar, "new bytes after warning", "");
     await ExpectAsync<IOException>(() => library.AllowWithoutScan(example, overrideDigest, _ => { }));
-    await ExpectAsync<ScanPausedException>(() => library.Verify(profile, _ => { }, allowNewScans: false));
+    Require((await library.Verify(profile, _ => { }, allowNewScans: false)).Skipped.Single() is { Refused: false, Review: null }, "An unscanned update was loaded while scans were paused.");
     using (var cancel = new CancellationTokenSource())
     {
         antivirus.Block = false;

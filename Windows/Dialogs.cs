@@ -15,6 +15,7 @@ internal class EditDialog : Window
     {
         Owner = owner;
         Title = title;
+        Icon = owner.Icon;
         Width = 495;
         MaxHeight = 660;
         ResizeMode = ResizeMode.NoResize;
@@ -40,19 +41,20 @@ internal class EditDialog : Window
         panel.Children.Add(element);
     }
 
-    private void Buttons(string yes, bool cancel, bool confirmByDefault = true)
+    private void Buttons(string yes, bool cancel, bool confirmByDefault = true, string no = "Cancel")
     {
         if (cancel)
-            actions.Children.Add(new Button { Content = "Cancel", IsCancel = true, IsDefault = !confirmByDefault, Margin = new Thickness(0, 0, 8, 0) });
+            actions.Children.Add(new Button { Content = no, IsCancel = true, IsDefault = !confirmByDefault, Margin = new Thickness(0, 0, 8, 0) });
         var okay = new Button { Content = yes, IsDefault = confirmByDefault, Style = (Style)FindResource("Primary") };
         okay.Click += (_, _) => DialogResult = true;
         actions.Children.Add(okay);
     }
 
-    internal static bool Confirm(Window owner, string title, string prompt, string action, bool cancel = true, bool confirmByDefault = true)
+    internal static bool Confirm(Window owner, string title, string prompt, string action, bool cancel = true, bool confirmByDefault = true,
+        string no = "Cancel")
     {
         var dialog = new EditDialog(owner, title, prompt);
-        dialog.Buttons(action, cancel, confirmByDefault);
+        dialog.Buttons(action, cancel, confirmByDefault, no);
         return dialog.ShowDialog() == true;
     }
 
@@ -95,9 +97,16 @@ internal sealed class SettingsWindow : EditDialog
         };
         Add(choose);
 
-        Add(new TextBlock { Text = $"Sandbox access for {profile.Name}", FontWeight = FontWeights.SemiBold });
-        Add(new TextBlock { Text = "Every mod in this profile shares the game's sandbox permissions. Mods can read the private game image and write to the profile's private game data.", TextWrapping = TextWrapping.Wrap });
-        var network = new CheckBox { Content = "Allow outbound Internet for this profile", IsChecked = profile.Internet };
+        Add(new TextBlock { Text = $"Strict sandbox for {profile.Name}", FontWeight = FontWeights.SemiBold });
+        Add(new TextBlock { Text = "Runs a private copy of the game that can't reach your other files. Steam and multiplayer don't work in it, so it is for single-player.", TextWrapping = TextWrapping.Wrap });
+        var strict = new CheckBox { Content = "Use the strict sandbox", IsChecked = profile.Strict };
+        Add(strict);
+        var network = new CheckBox { Content = "Allow outbound Internet in the sandbox", IsChecked = profile.Internet, IsEnabled = profile.Strict };
+        strict.Click += (_, _) =>
+        {
+            profile.Strict = network.IsEnabled = strict.IsChecked == true;
+            library.Save();
+        };
         network.Click += (_, _) =>
         {
             if (network.IsChecked == true && !Confirm(this, "Allow outbound Internet?", "Every enabled mod in this profile will be able to make outbound Internet connections.", "Allow Internet"))
@@ -119,7 +128,7 @@ internal sealed class SettingsWindow : EditDialog
             library.Save();
             var app = Path.Combine(AppContext.BaseDirectory, "KnoxWard.dll");
             Clipboard.SetText($"\"{host}\" \"{app}\" --steam-launch %command%");
-            steamStatus.Text = "Copied. Paste into Steam > Project Zomboid > Properties > Launch Options. The isolated game starts in offline mode.";
+            steamStatus.Text = "Copied. Paste into Steam > Project Zomboid > Properties > Launch Options.";
         };
         Add(enableSteam);
         var clear = new Button { Content = "Disable Steam shortcut" };

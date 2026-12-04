@@ -199,7 +199,8 @@ public partial class MainWindow : Window
         if (keep is not null)
             Mods.SelectedItem = view.FirstOrDefault(row => row.Entry.Mod.Key == keep);
         ProfileName.Text = Profile.Name;
-        SandboxPolicy.Text = Profile.Internet ? "Windows sandbox  /  outbound Internet allowed" : "Windows sandbox  /  network blocked";
+        SandboxPolicy.Text = !Profile.Strict ? "Steam on  /  only Java mods you allow are loaded"
+            : Profile.Internet ? "Strict sandbox  /  outbound Internet allowed" : "Strict sandbox  /  network blocked";
         Heading.Text = importing ? "Import mods" : "Mod library";
         Summary.Text = importing ? $"{view.Length} available  /  {selected.Count} selected" : $"{view.Length} shown  /  {Profile.Enabled.Count} enabled";
         ImportActions.Visibility = JarButton.Visibility = importing ? Visibility.Visible : Visibility.Collapsed;
@@ -231,10 +232,20 @@ public partial class MainWindow : Window
         ToggleButton.Visibility = entry is not null && !importing ? Visibility.Visible : Visibility.Collapsed;
         ToggleButton.Content = enabled ? "Disable in profile" : "Enable in profile";
         DependencyButton.Visibility = entry?.Mod.Requires.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ApproveButton.Visibility = revision is not null && (currentScan || revision.AntivirusSkipped)
-            && entry?.Issue is null && revision.Decision != VersionDecision.Approved ? Visibility.Visible : Visibility.Collapsed;
-        DenyButton.Visibility = revision is not null && revision.Decision != VersionDecision.Denied ? Visibility.Visible : Visibility.Collapsed;
-        ReviewActions.Visibility = ApproveButton.Visibility == Visibility.Visible || DenyButton.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        var allowed = revision?.Decision == VersionDecision.Approved;
+        var refused = revision?.Decision == VersionDecision.Denied;
+        var issue = entry?.Issue;
+        ReviewActions.Visibility = revision is not null && issue is null ? Visibility.Visible : Visibility.Collapsed;
+        RetryButton.Visibility = ReportButton.Visibility = issue is not null ? Visibility.Visible : Visibility.Collapsed;
+        RetryButton.IsEnabled = !working;
+        ReviewTitle.Text = issue is null ? "What this mod can do" : "Why it's blocked";
+        ReviewTitle.Foreground = (Brush)FindResource(issue is null ? "Ink" : "Danger");
+        BypassButton.Content = issue is null ? "Allow without antivirus" : "Allow anyway";
+        ApproveButton.IsEnabled = allowed || ((currentScan || revision?.AntivirusSkipped == true) && entry?.Issue is null);
+        ApproveButton.Tag = allowed ? "Yes" : null;
+        ApproveButton.Content = allowed ? "Allowed" : "Allow";
+        DenyButton.Tag = refused ? "No" : null;
+        DenyButton.Content = refused ? "Won't load" : "Don't load";
         BypassButton.Visibility = entry is { Missing: false } && (entry.Issue is not null || (!currentScan && revision?.AntivirusSkipped != true))
             ? Visibility.Visible : Visibility.Collapsed;
         BypassButton.IsEnabled = !working;
@@ -267,18 +278,25 @@ public partial class MainWindow : Window
             details.Add($"Pinned to {pin[..12]}");
         DetailsBody.Text = string.Join("\n", details);
         if (entry.Issue is not null)
-            AccessReport.Text = entry.Issue;
+            AccessReport.Text = ScanIssue.Explain(entry.Issue);
         else if (revision is not null)
         {
             var access = revision.Findings.Length == 0 ? "No access patterns detected."
-                : string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}   {finding.Evidence}"));
+                : Inspection.Describe(revision.Findings);
             var scanStatus = revision.AntivirusSkipped ? "Antivirus skipped by user" : currentScan ? $"{revision.Scanner} passed" : $"Needs {library.ScannerName} scan";
-            AccessReport.Text = $"Version {revision.Digest[..12]}\n{scanStatus}   |   {revision.Decision}\n\n{access}";
-            AccessReport.ToolTip = string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Location}"));
+            AccessReport.Text = $"Version {revision.Digest[..12]}\n{scanStatus}   |   {Decision(revision)}\n\n{access}";
+            AccessReport.ToolTip = string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Location}").Distinct().Take(20));
         }
         else
             AccessReport.Text = "Scan pending";
     }
+
+    private static string Decision(Revision revision) => revision.Decision switch
+    {
+        VersionDecision.Approved => "Allowed",
+        VersionDecision.Denied => "Won't load",
+        _ => "Needs your decision"
+    };
 
     private void SelectAll(object sender, RoutedEventArgs e)
     {
@@ -354,7 +372,7 @@ public partial class MainWindow : Window
         importing = false;
         Search.Clear();
         Refresh(entry.Mod.Key);
-        Status.Text = "ZombieBuddy configured. Review the downloaded runtime to allow it in this profile.";
+        Status.Text = "ZombieBuddy added. It needs your permission before it loads.";
     }
 
     private async void ScanNewMods(object sender, RoutedEventArgs e)
@@ -372,6 +390,7 @@ public partial class MainWindow : Window
             return;
         await Work(async (progress, token) =>
         {
+            library.UpdateReports(token);
             progress("Detecting installed and subscribed mods");
             library.Import(Discovery.Find(library.State.Game));
             await Dispatcher.InvokeAsync(() => Refresh());
@@ -403,24 +422,49 @@ public partial class MainWindow : Window
 
     private void Review(bool approve)
     {
-        if (working || Current is not { Current: { } revision } entry)
+        if (working || Current is not { Current: { } revision } entry
+            || revision.Decision == (approve ? VersionDecision.Approved : VersionDecision.Denied))
             return;
         if (approve)
         {
-            var findings = revision.Findings.Length == 0 ? "No access patterns detected."
-                : string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Evidence}\n{finding.Location}"));
-            var consent = EditDialog.Confirm(this, "Approve mod version",
-                $"{entry.Mod.Name}   {revision.Digest[..12]}\n\n{findings}\n\nThe sandbox grants access to private game data. Internet access is set per profile and shared by its mods.", "Approve version");
-            if (!consent)
+            if (!AskPermission(entry, revision, "Cancel"))
                 return;
         }
         library.Decide(entry, revision, approve);
         Refresh(entry.Mod.Key);
-        Status.Text = approve ? "Version approved. Future updates require their own review." : "Version denied. It cannot launch in a managed profile.";
+        Status.Text = approve ? "Allowed. Updates to this mod will ask again." : "This version won't load.";
+    }
+
+    private bool AskPermission(LibraryEntry entry, Revision revision, string no)
+    {
+        var wants = revision.Findings.Length == 0 ? "No file, internet or program access was found in it." : "It can:\n\n" + Inspection.Describe(revision.Findings);
+        return EditDialog.Confirm(this, $"Allow {entry.Mod.Name}?",
+            $"{wants}\n\nOnce allowed, the mod isn't limited to this list. Places it works out while running can't be shown here, but the KnoxWard menu in the game logs what it uses.",
+            "Allow", confirmByDefault: false, no: no);
     }
 
     private void ApproveVersion(object sender, RoutedEventArgs e) => Review(true);
     private void DenyVersion(object sender, RoutedEventArgs e) => Review(false);
+
+    private async void ScanAgain(object sender, RoutedEventArgs e)
+    {
+        if (working || fixture || Current is not { } entry)
+            return;
+        await Work(async (progress, token) =>
+        {
+            await library.PrepareScanner(progress, token);
+            try { await library.Refresh(entry, progress, token); }
+            // The details panel explains what went wrong
+            catch (InvalidDataException) when (entry.Issue is not null) { return $"{entry.Mod.Name} is still blocked."; }
+            return $"{entry.Mod.Name} passed its scan.";
+        }, canScan: true);
+    }
+
+    private void ShowReport(object sender, RoutedEventArgs e)
+    {
+        if (Current is { Issue: { } issue } entry)
+            EditDialog.Confirm(this, $"Scan report: {entry.Mod.Name}", issue, "Close", cancel: false);
+    }
 
     private async void AllowUnscanned(object sender, RoutedEventArgs e)
     {
@@ -429,7 +473,7 @@ public partial class MainWindow : Window
         await Work(async (progress, _) =>
         {
             var digest = library.SourceDigest(entry);
-            var risk = entry.Issue is not null ? "\n\nThis package has a scan issue or detection. Continuing overrides that scan result." : "";
+            var risk = entry.Issue is { } issue ? "\n\n" + ScanIssue.Explain(issue) : "";
             var approved = await Dispatcher.InvokeAsync(() => EditDialog.Confirm(this, "Allow without antivirus?",
                 $"{entry.Mod.Name}   {digest[..12]}\n\nAn unscanned mod may contain malware or tamper with your profile. Only continue if you trust this exact version.{risk}\n\nThe exception is recorded for this version only.",
                 "Allow unscanned version", confirmByDefault: false));
@@ -552,13 +596,29 @@ public partial class MainWindow : Window
         var profile = Profile;
         await Work(async (progress, token) =>
         {
-            var versions = await library.Verify(profile, progress, token, allowNewScans: !library.State.ScansPaused);
-            var plan = GameLaunch.Prepare(library, profile, versions);
+            Selection choice;
+            while (true)
+            {
+                choice = await library.Verify(profile, progress, token, allowNewScans: !library.State.ScansPaused);
+                var undecided = choice.Skipped.Where(item => item.Review is not null).ToArray();
+                if (undecided.Length == 0)
+                    break;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    foreach (var item in undecided)
+                        library.Decide(item.Entry, item.Review!, AskPermission(item.Entry, item.Review!, "Don't load"));
+                });
+            }
+            var failed = choice.Skipped.Where(item => !item.Refused).Select(item => $"{item.Entry.Mod.Name}\n{ScanIssue.Explain(item.Reason)}").ToArray();
+            if (failed.Length != 0 && !await Dispatcher.InvokeAsync(() => EditDialog.Confirm(this, "Some mods can't load",
+                    string.Join("\n\n", failed), "Play without them")))
+                return "Launch cancelled.";
+            var plan = GameLaunch.Prepare(library, profile, choice.Versions);
             GameLaunch.StageGame(plan, progress);
             token.ThrowIfCancellationRequested();
             running?.Dispose();
-            running = Sandbox.Start(plan);
-            return $"{profile.Name} is running in a Windows AppContainer.";
+            running = GameLaunch.Start(plan);
+            return $"{profile.Name} is running" + (choice.Skipped.Count == 0 ? "." : $" without {string.Join(", ", choice.Skipped.Select(item => item.Entry.Mod.Name))}.");
         }, canScan: true);
     }
 
@@ -570,7 +630,7 @@ public partial class MainWindow : Window
         using var cancellation = canScan ? new CancellationTokenSource() : null;
         activeScan = cancellation;
         Profiles.IsEnabled = Play.IsEnabled = false;
-        BypassButton.IsEnabled = false;
+        BypassButton.IsEnabled = RetryButton.IsEnabled = false;
         Busy.Visibility = Visibility.Visible;
         try
         {
@@ -624,7 +684,8 @@ public partial class MainWindow : Window
         var example = library.State.Entries["fixture-limbs"];
         example.Latest = new string('b', 64);
         example.Revisions[example.Latest] = new(example.Mod, example.Latest, DateTimeOffset.UtcNow, "Fixture",
-            [new Finding("Files", "Example.jar", "java/nio/file/Files")], Scanner: library.ScannerName);
+            [new Finding("Read or write files", "Example.jar", "<Zomboid>/Lua/limbs.json"), new Finding("Read or write files", "Example.jar", ".../config.txt"),
+                new Finding("Use the internet", "Example.jar", "example.com")], Scanner: library.ScannerName);
     }
 
     private void VerifyFixture(string capture)
@@ -707,23 +768,23 @@ public partial class MainWindow : Window
             : Entry.Current is { AntivirusSkipped: false } current && current.Scanner != window.library.ScannerName ? "Scan pending"
             : Entry.Current?.Decision switch
             {
-                VersionDecision.Denied => "Denied",
-                VersionDecision.Pending => "Review needed",
-                VersionDecision.Approved => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Approved",
+                VersionDecision.Denied => "Won't load",
+                VersionDecision.Pending => "Needs decision",
+                VersionDecision.Approved => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Allowed",
                 _ => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Scan pending" : "Detected"
             };
         public Brush StatusBrush => Resource(Status switch
         {
-            "Scan blocked" or "Denied" or "Source missing" => "Danger",
-            "Review needed" or "Scan pending" or "Allowed unscanned" => "Attention",
-            "Enabled" or "Approved" or "Pinned" => "Positive",
+            "Scan blocked" or "Won't load" or "Source missing" => "Danger",
+            "Needs decision" or "Scan pending" or "Allowed unscanned" => "Attention",
+            "Enabled" or "Allowed" or "Pinned" => "Positive",
             _ => "Muted"
         });
         public Brush StatusBackground => Resource(Status switch
         {
-            "Scan blocked" or "Denied" or "Source missing" => "DangerSurface",
-            "Review needed" or "Scan pending" or "Allowed unscanned" => "AttentionSurface",
-            "Enabled" or "Approved" or "Pinned" => "PositiveSurface",
+            "Scan blocked" or "Won't load" or "Source missing" => "DangerSurface",
+            "Needs decision" or "Scan pending" or "Allowed unscanned" => "AttentionSurface",
+            "Enabled" or "Allowed" or "Pinned" => "PositiveSurface",
             _ => "Raised"
         });
 

@@ -43,6 +43,7 @@ $null = Get-OfficialClamAvAsset $sourceName
 & dotnet publish (Join-Path $project 'Windows\Windows.csproj') -c Release --self-contained false `
     -p:DebugType=none -o $app -v:q
 if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+& (Join-Path $project 'Guard\build.ps1') -Output (Join-Path $app 'guard')
 
 # An unsigned KnoxWard.exe gets flagged by antivirus, so Microsoft's signed dotnet.exe starts KnoxWard.dll instead
 $dotnet = Split-Path (Get-Command dotnet).Source

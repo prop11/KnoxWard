@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace PzMods.Windows;
 
@@ -16,6 +17,8 @@ public partial class App : Application
         base.OnStartup(e);
         // dotnet.exe is a console program, so it brings a console window along
         FreeConsole();
+        // Gives KnoxWard its own taskbar button and icon, not .NET's
+        _ = SetCurrentProcessExplicitAppUserModelID("KnoxWard.ModManager");
         var sandboxRequest = e.Args.Contains("--steam-launch", StringComparer.Ordinal);
         var fixture = e.Args.Contains("--offline-smoke", StringComparer.Ordinal);
         var user = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
@@ -46,6 +49,7 @@ public partial class App : Application
         window.Show();
         if (fixture)
             return;
+        BringForward(window);
 
         if (sandboxRequest)
             window.RequestSteamLaunch();
@@ -65,8 +69,7 @@ public partial class App : Application
                 var bytes = new byte[1];
                 if (await connection.ReadAsync(bytes, token) == 1)
                 {
-                    window.WindowState = WindowState.Normal;
-                    window.Activate();
+                    BringForward(window);
                     if (bytes[0] == 1)
                         window.RequestSteamLaunch();
                 }
@@ -84,6 +87,34 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    // The launcher starts minimised to keep the console out of sight, and Windows opens the first window the same way.
+    // Only the program in front may hand over the front, so this borrows its input queue.
+    private static void BringForward(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        var handle = new WindowInteropHelper(window).Handle;
+        var front = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+        var own = GetCurrentThreadId();
+        var joined = front != 0 && front != own && AttachThreadInput(own, front, true);
+        SetForegroundWindow(handle);
+        if (joined)
+            AttachThreadInput(own, front, false);
+        window.Activate();
+    }
+
     [DllImport("kernel32.dll")]
     private static extern bool FreeConsole();
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
 }

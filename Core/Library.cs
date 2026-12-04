@@ -107,7 +107,12 @@ internal static class Disk
 public enum VersionDecision { Pending, Approved, Denied }
 
 public sealed record Revision(Mod Mod, string Digest, DateTimeOffset CheckedAt, string Antivirus, Finding[] Findings,
-    VersionDecision Decision = VersionDecision.Pending, string? Scanner = null, bool AntivirusSkipped = false);
+    VersionDecision Decision = VersionDecision.Pending, string? Scanner = null, bool AntivirusSkipped = false, int Report = 0);
+
+/// <summary>A mod that won't load this time. Review is set when the player hasn't decided about this version yet.</summary>
+public sealed record SkippedMod(LibraryEntry Entry, string Reason, Revision? Review = null, bool Refused = false);
+
+public sealed record Selection(IReadOnlyList<Revision> Versions, IReadOnlyList<SkippedMod> Skipped);
 
 public sealed class LibraryEntry
 {
@@ -123,6 +128,7 @@ public sealed class Profile
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "Default";
+    public bool Strict { get; set; }
     public bool Internet { get; set; }
     public Dictionary<string, string?> Enabled { get; init; } = [];
 }
@@ -224,7 +230,7 @@ public sealed class Library(string root, IAntivirus scanner)
                     : previous == digest && cached is not null ? cached.Decision
                     : mod.Kind == ModKind.Game && findings.Count == 0 ? VersionDecision.Approved : VersionDecision.Pending;
                 var result = new Revision(mod, digest, DateTimeOffset.UtcNow, report, [.. findings],
-                    decision, confirmedDigest is null ? scanner.Name : null, confirmedDigest is not null);
+                    decision, confirmedDigest is null ? scanner.Name : null, confirmedDigest is not null, Inspection.Report);
                 var destination = Snapshot(result);
                 if (Directory.Exists(destination))
                 {
@@ -296,42 +302,106 @@ public sealed class Library(string root, IAntivirus scanner)
         }
     }
 
-    public async Task<IReadOnlyList<Revision>> Verify(Profile profile, Action<string> progress, CancellationToken cancellationToken = default,
+    /// <summary>The mods that may load. One that isn't allowed, or can't be checked, is left out along with whatever needs it.</summary>
+    public async Task<Selection> Verify(Profile profile, Action<string> progress, CancellationToken cancellationToken = default,
         bool allowNewScans = true)
     {
-        var approved = new List<Revision>();
+        ApplyStops();
+        var versions = new List<Revision>();
+        var skipped = new List<SkippedMod>();
         foreach (var entry in Resolve(profile))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var pin = profile.Enabled.GetValueOrDefault(entry.Mod.Key);
-            Revision revision;
-            if (pin is not null)
+            try
             {
-                revision = entry.Revisions.GetValueOrDefault(pin) ?? throw new InvalidDataException($"Pinned version is missing for {entry.Mod.Name}.");
-                if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
-                    throw new InvalidDataException($"The verified copy of {entry.Mod.Name} has changed.");
-                if (!HasCurrentResult(revision))
-                {
-                    if (!allowNewScans)
-                        throw new ScanPausedException($"The pinned version of {entry.Mod.Name} still needs a {scanner.Name} scan.");
-                    progress($"Scanning pinned version of {entry.Mod.Name} with {scanner.Name}");
-                    var report = await scanner.Scan(Snapshot(revision), cancellationToken).ConfigureAwait(false);
-                    if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
-                        throw new InvalidDataException($"The pinned copy of {entry.Mod.Name} changed during its scan.");
-                    revision = revision with { Scanner = scanner.Name, Antivirus = report, CheckedAt = DateTimeOffset.UtcNow };
-                    entry.Revisions[pin] = revision;
-                    Save();
-                }
+                var revision = await Check(profile, entry, progress, cancellationToken, allowNewScans).ConfigureAwait(false);
+                var missing = skipped.FirstOrDefault(item => item.Entry.Mod.Package
+                    && entry.Mod.Requires.Contains(item.Entry.Mod.ModId, StringComparer.OrdinalIgnoreCase));
+                if (revision.Decision == VersionDecision.Denied)
+                    skipped.Add(new(entry, "not allowed", Refused: true));
+                else if (revision.Decision == VersionDecision.Pending)
+                    skipped.Add(new(entry, "waiting for your decision", revision));
+                else if (missing is not null)
+                    skipped.Add(new(entry, $"needs {missing.Entry.Mod.Name}", Refused: missing.Refused));
+                else
+                    versions.Add(revision);
             }
-            else
-                revision = await Refresh(entry, progress, cancellationToken, allowNewScans).ConfigureAwait(false);
-            if (revision.Decision != VersionDecision.Approved)
-                throw new InvalidDataException($"{entry.Mod.Name} needs approval for this exact version. Open its scan report to approve it or choose a verified rollback.");
-            if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
-                throw new InvalidDataException($"The verified copy of {entry.Mod.Name} has changed.");
-            approved.Add(revision);
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                              or InvalidOperationException or ScanPausedException or System.ComponentModel.Win32Exception)
+            {
+                skipped.Add(new(entry, error.Message));
+            }
         }
-        return approved;
+        return new(versions, skipped);
+    }
+
+    private async Task<Revision> Check(Profile profile, LibraryEntry entry, Action<string> progress, CancellationToken cancellationToken, bool allowNewScans)
+    {
+        if (profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not { } pin)
+            return await Refresh(entry, progress, cancellationToken, allowNewScans).ConfigureAwait(false);
+        var revision = entry.Revisions.GetValueOrDefault(pin) ?? throw new InvalidDataException($"Pinned version is missing for {entry.Mod.Name}.");
+        if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
+            throw new InvalidDataException($"The verified copy of {entry.Mod.Name} has changed.");
+        if (HasCurrentResult(revision))
+            return revision;
+        if (!allowNewScans)
+            throw new ScanPausedException($"The pinned version of {entry.Mod.Name} still needs a {scanner.Name} scan.");
+        progress($"Scanning pinned version of {entry.Mod.Name} with {scanner.Name}");
+        var report = await scanner.Scan(Snapshot(revision), cancellationToken).ConfigureAwait(false);
+        if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
+            throw new InvalidDataException($"The pinned copy of {entry.Mod.Name} changed during its scan.");
+        revision = revision with { Scanner = scanner.Name, Antivirus = report, CheckedAt = DateTimeOffset.UtcNow };
+        entry.Revisions[pin] = revision;
+        Save();
+        return revision;
+    }
+
+    /// <summary>Every Java archive in a verified copy, by the hash the game side knows it by.</summary>
+    public IEnumerable<string> JarHashes(Revision revision)
+    {
+        var snapshot = Snapshot(revision);
+        if (!Directory.Exists(snapshot))
+            yield break;
+        foreach (var jar in Directory.EnumerateFiles(snapshot, "*.jar", SearchOption.AllDirectories))
+        {
+            using var stream = File.OpenRead(jar);
+            yield return Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
+    }
+
+    // Mods the player stopped from the game's own menu
+    private void ApplyStops()
+    {
+        foreach (var profile in State.Profiles)
+        {
+            var file = Path.Combine(ProfileFolder(profile), "game", "knoxward", "stopped.txt");
+            if (!File.Exists(file))
+                continue;
+            var stopped = File.ReadAllLines(file).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in State.Entries.Values)
+                foreach (var revision in entry.Revisions.Values.Where(item => item.Decision != VersionDecision.Denied))
+                    if (JarHashes(revision).Any(stopped.Contains))
+                        entry.Revisions[revision.Digest] = revision with { Decision = VersionDecision.Denied };
+            Save();
+            File.Delete(file);
+        }
+    }
+
+    /// <summary>Redoes reports saved by an older KnoxWard from the verified copies. Decisions stay as they are.</summary>
+    public void UpdateReports(CancellationToken cancellationToken = default)
+    {
+        var changed = false;
+        foreach (var entry in State.Entries.Values)
+            foreach (var revision in entry.Revisions.Values.Where(item => item.Report < Inspection.Report && Directory.Exists(Snapshot(item))))
+            {
+                var findings = revision.Findings;
+                try { findings = [.. Inspection.Inspect(Snapshot(revision), cancellationToken)]; }
+                catch (Exception error) when (error is IOException or InvalidDataException) { }
+                entry.Revisions[revision.Digest] = revision with { Findings = findings, Report = Inspection.Report };
+                changed = true;
+            }
+        if (changed)
+            Save();
     }
 
     public bool NeedsScan(LibraryEntry entry, bool retry = false) => !entry.Missing
