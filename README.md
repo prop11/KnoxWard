@@ -1,14 +1,18 @@
 # KnoxWard
 
-Windows desktop mod manager for Project Zomboid Build 42. To package it from this repository, run `Pack-Windows.ps1` on Windows with the .NET 10 SDK. Extract the resulting ZIP and run `KnoxWard.exe`. The package includes its .NET runtime and the official portable ClamAV release under `third-party/ClamAV`.
+Windows desktop mod manager for Project Zomboid Build 42. To package it from this repository, run `Pack-Windows.ps1` on Windows with the .NET 10 SDK. Extract the resulting ZIP and open `KnoxWard.cmd`. The package has no exe of its own: Microsoft's signed .NET runtime is included and starts `KnoxWard.dll`. It also includes the official portable ClamAV release under `third-party/ClamAV`.
 
 ## Manage a profile
 
-1. Open **Library** to see items KnoxWard found across Steam libraries and local mod folders.
+1. Open **Library** to see items KnoxWard found across Steam libraries and local mod folders. New mods are scanned when KnoxWard opens and when you press **Scan for new mods**. Enabled mods are checked for changes before launch.
 2. Open **Import mods** to add items to the active profile. Search before using **Select all** to select only the visible results. **Import JAR** accepts standalone Java agents and libraries.
-3. Use **Resolve dependencies** to add available dependencies. If ZombieBuddy is missing, the button offers its exact Steam Workshop item. Subscribe in Steam and let KnoxWard detect the download. For other missing dependencies, it opens a Workshop search for the mod ID.
+3. Use **Resolve dependencies** to add available dependencies. If ZombieBuddy is missing, the button offers its exact Steam Workshop item. Subscribe in Steam, then press **Scan for new mods** when the download finishes. For other missing dependencies, it opens a Workshop search for the mod ID.
 4. Select a Java mod to review and approve or deny the exact scanned version. Updates receive a new review. **Use previous approved version** pins a verified copy to the active profile if the latest revision is pending or blocked.
 5. **Play in sandbox** prepares the profile and starts it only if the package checks and Windows AppContainer setup succeed. The initial private game copy takes disk space and can take several minutes. Steam Play integration is opt-in under **Installation settings**.
+
+## Project Zomboid Optimiser
+
+Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java engine (`PZOptimEngine.jar` in the game folder) when PZO is installed. Review the engine once per version, like any other Java mod. The profile then starts through PZO and uses the memory and garbage collector settings from the game's `ProjectZomboid64.json`. Profiles keep their own PZO settings. PZO's own updater stays off here: update PZO in the normal game, then approve the new version.
 
 ## Security and launch coverage
 
@@ -34,4 +38,4 @@ dotnet publish OfflineChecks/OfflineChecks.csproj -c Release -r win-x64 --self-c
 dist/offline-checks/OfflineChecks.exe --sandbox-probe
 ```
 
-The checks build launch plans without starting Project Zomboid. The optional sandbox probe starts only the benign test executable. `KnoxWard.exe --offline-smoke` uses placeholder entries, and the fixture disables game launching. Set `KNOXWARD_UI_CAPTURE` to a PNG path to check bulk selection, save the window image, and close.
+The checks build launch plans without starting Project Zomboid. The optional sandbox probe starts only the benign test executable. `dotnet KnoxWard.dll --offline-smoke` uses placeholder entries, and the fixture disables game launching. Set `KNOXWARD_UI_CAPTURE` to a PNG path to check bulk selection, save the window image, and close.

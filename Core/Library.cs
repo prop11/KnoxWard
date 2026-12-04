@@ -285,6 +285,11 @@ public sealed class Library(string root, IAntivirus scanner)
                     throw new MissingDependencyException(mod.Name, dependency);
                 Add(match);
             }
+            // The PZO mod is only half of it: its engine comes along when it's installed
+            if (mod.ModId.Equals(Discovery.OptimiserId, StringComparison.OrdinalIgnoreCase) && State.Game is not null
+                && !profile.Enabled.Keys.Any(key => State.Entries.GetValueOrDefault(key) is { } enabled && Discovery.IsOptimiserEngine(enabled.Mod))
+                && State.Entries.GetValueOrDefault(Discovery.OptimiserKey(State.Game)) is { Missing: false } engine)
+                Add(engine);
             visiting.Remove(entry.Mod.Key);
             visited.Add(entry.Mod.Key);
             ordered.Add(entry);
@@ -328,6 +333,9 @@ public sealed class Library(string root, IAntivirus scanner)
         }
         return approved;
     }
+
+    public bool NeedsScan(LibraryEntry entry, bool retry = false) => !entry.Missing
+        && (entry.Issue is not null ? retry : entry.Current is null || !HasCurrentResult(entry.Current));
 
     private bool HasCurrentResult(Revision revision) => revision.AntivirusSkipped || revision.Scanner == scanner.Name;
 

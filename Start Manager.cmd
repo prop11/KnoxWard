@@ -1,12 +1,9 @@
 @echo off
-cd /d "%~dp0"
-if exist "KnoxWard.exe" (
-    start "" "%~dp0KnoxWard.exe"
-    exit /b
+set "app=%~dp0"
+if not exist "%app%KnoxWard.dll" set "app=%~dp0dist\KnoxWard\"
+if not exist "%app%runtime\dotnet.exe" (
+    echo Extract the whole KnoxWard ZIP first, then open KnoxWard.cmd from the extracted folder.
+    pause
+    exit /b 1
 )
-if exist "dist\KnoxWard\KnoxWard.exe" (
-    start "" "%~dp0dist\KnoxWard\KnoxWard.exe"
-    exit /b
-)
-echo Extract the KnoxWard Windows release, then open KnoxWard.exe.
-exit /b 1
+start "KnoxWard" /min /d "%app%." "%app%runtime\dotnet.exe" "%app%KnoxWard.dll" %*

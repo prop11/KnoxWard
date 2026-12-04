@@ -41,11 +41,9 @@
         </StackPanel>
         <ListBox x:Name="Profiles" SelectionChanged="ChangeProfile" AutomationProperties.Name="Profiles">
           <ListBox.ItemTemplate><DataTemplate>
-            <StackPanel Orientation="Horizontal" Margin="2,1">
-              <Border Width="25" Height="25" Background="{StaticResource BlueSurface}" CornerRadius="6">
-                <TextBlock Text="&#xE8B7;" Style="{StaticResource IconText}" FontSize="11" Foreground="{StaticResource Blue}" HorizontalAlignment="Center"/>
-              </Border>
-              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Margin="9,0,0,0" MaxWidth="119"/>
+            <StackPanel Orientation="Horizontal" Margin="2,4">
+              <TextBlock Text="&#xE77B;" Width="26" Style="{StaticResource IconText}" Foreground="{StaticResource Blue}"/>
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold" MaxWidth="125"/>
             </StackPanel>
           </DataTemplate></ListBox.ItemTemplate>
         </ListBox>
@@ -94,8 +92,8 @@
           <Button x:Name="PauseButton" Click="TogglePause" Margin="0,0,7,0" AutomationProperties.Name="Pause or resume antivirus scans">
             <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseIcon" Text="&#xE769;" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,7,0"/><TextBlock x:Name="PauseLabel" Text="Pause scans"/></StackPanel>
           </Button>
-          <Button x:Name="ScanButton" Click="CheckUpdates">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,7,0"/><TextBlock x:Name="ScanLabel" Text="Check updates"/></StackPanel>
+          <Button x:Name="ScanButton" Click="ScanNewMods">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Style="{StaticResource IconText}" FontSize="13" Margin="0,0,7,0"/><TextBlock Text="Scan for new mods"/></StackPanel>
           </Button>
         </StackPanel>
       </Grid>

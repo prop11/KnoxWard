@@ -6,6 +6,7 @@ $dist = Join-Path $project 'dist'
 $app = Join-Path $dist 'KnoxWard'
 $cache = Join-Path $dist 'third-party\ClamAV'
 $thirdParty = Join-Path $app 'third-party\ClamAV'
+if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $cache, $thirdParty | Out-Null
 
 $release = Invoke-RestMethod 'https://api.github.com/repos/Cisco-Talos/clamav/releases/latest' -Headers @{ 'User-Agent' = 'KnoxWard' }
@@ -39,9 +40,35 @@ $null = Get-OfficialClamAvAsset $sourceName
 @{ version = $version; archive = $zipName; sha256 = $portable.digest.Substring(7); bytes = $portable.size } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $cache 'release.json') -Encoding ascii
 
-& dotnet publish (Join-Path $project 'Windows\Windows.csproj') -c Release -r win-x64 --self-contained true `
-    -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o $app -v:q
+& dotnet publish (Join-Path $project 'Windows\Windows.csproj') -c Release --self-contained false `
+    -p:DebugType=none -o $app -v:q
 if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+
+# An unsigned KnoxWard.exe gets flagged by antivirus, so Microsoft's signed dotnet.exe starts KnoxWard.dll instead
+$dotnet = Split-Path (Get-Command dotnet).Source
+$runtime = Join-Path $app 'runtime'
+$frameworks = 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App'
+$runtimeVersion = Get-ChildItem -LiteralPath (Join-Path $dotnet 'shared\Microsoft.WindowsDesktop.App') -Directory |
+    Where-Object { $_.Name -match '^10\.0\.\d+$' -and (Test-Path (Join-Path $dotnet "shared\Microsoft.NETCore.App\$($_.Name)")) `
+        -and (Test-Path (Join-Path $dotnet "host/fxr/$($_.Name)")) } |
+    Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
+if (-not $runtimeVersion) { throw 'The .NET 10 Desktop Runtime is not installed.' }
+foreach ($part in @("host/fxr/$runtimeVersion") + ($frameworks | ForEach-Object { "shared\$_\$runtimeVersion" })) {
+    $target = Join-Path $runtime $part
+    New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $dotnet $part) -Destination $target -Recurse
+}
+foreach ($file in 'dotnet.exe', 'LICENSE.txt', 'ThirdPartyNotices.txt') {
+    Copy-Item -LiteralPath (Join-Path $dotnet $file) -Destination $runtime
+}
+Get-ChildItem -LiteralPath $runtime -Recurse -Filter 'createdump.exe' | Remove-Item
+foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -Filter '*.exe') {
+    $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        throw "Only Microsoft's signed runtime may be an exe: $($file.FullName)"
+    }
+}
+Copy-Item -LiteralPath (Join-Path $project 'Start Manager.cmd') -Destination (Join-Path $app 'KnoxWard.cmd')
 
 foreach ($file in @($zipName, $sourceName, 'release.json')) {
     Copy-Item -LiteralPath (Join-Path $cache $file) -Destination $thirdParty -Force
@@ -62,10 +89,7 @@ try {
     try {
         $archive = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create, $true)
         try {
-            $files = @(Get-ChildItem -LiteralPath $app -File | Where-Object Extension -ne '.pdb')
-            foreach ($file in @($zipName, $sourceName, 'release.json', 'NOTICE.txt')) {
-                $files += Get-Item -LiteralPath (Join-Path $thirdParty $file)
-            }
+            $files = @(Get-ChildItem -LiteralPath $app -File -Recurse | Where-Object Extension -ne '.pdb')
             foreach ($file in $files) {
                 $relative = $file.FullName.Substring($app.Length + 1).Replace('\', '/')
                 $compression = if ($file.Extension -in '.zip', '.gz') { [System.IO.Compression.CompressionLevel]::NoCompression } `

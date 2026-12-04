@@ -113,11 +113,12 @@ internal sealed class SettingsWindow : EditDialog
         var enableSteam = new Button { Content = "Use this profile and copy Steam option" };
         enableSteam.Click += (_, _) =>
         {
-            if (Environment.ProcessPath is not { } app)
+            if (Environment.ProcessPath is not { } host)
                 return;
             library.State.SteamProfile = profile.Id;
             library.Save();
-            Clipboard.SetText($"\"{app}\" --steam-launch %command%");
+            var app = Path.Combine(AppContext.BaseDirectory, "KnoxWard.dll");
+            Clipboard.SetText($"\"{host}\" \"{app}\" --steam-launch %command%");
             steamStatus.Text = "Copied. Paste into Steam > Project Zomboid > Properties > Launch Options. The isolated game starts in offline mode.";
         };
         Add(enableSteam);

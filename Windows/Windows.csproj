@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AssemblyName>KnoxWard</AssemblyName>
     <RootNamespace>PzMods.Windows</RootNamespace>
   </PropertyGroup>

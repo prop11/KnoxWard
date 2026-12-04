@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
 
@@ -13,6 +14,8 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // dotnet.exe is a console program, so it brings a console window along
+        FreeConsole();
         var sandboxRequest = e.Args.Contains("--steam-launch", StringComparer.Ordinal);
         var fixture = e.Args.Contains("--offline-smoke", StringComparer.Ordinal);
         var user = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
@@ -80,4 +83,7 @@ public partial class App : Application
         instance?.Dispose();
         base.OnExit(e);
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool FreeConsole();
 }

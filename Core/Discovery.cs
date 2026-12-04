@@ -22,6 +22,8 @@ public static class Discovery
     public const string AppId = "108600";
     public const string BuddyItem = "3619862853";
     public const string BuddyId = "ZombieBuddy";
+    public const string OptimiserId = "MPOptimizer";
+    private const string OptimiserJar = "PZOptimEngine.jar";
     public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
 
     public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
@@ -40,7 +42,17 @@ public static class Discovery
         foreach (var item in Directories(Path.Combine(home, "Workshop")))
             Collect(Path.Combine(item, "Contents", "mods"));
         if (game is not null)
+        {
             Collect(Path.Combine(game, "mods"));
+            var engine = Path.Combine(game, OptimiserJar);
+            if (File.Exists(engine))
+            {
+                try { mods.TryAdd(OptimiserKey(game), ReadJar(engine) with { Name = "Project Zomboid Optimiser engine" }); }
+                catch (InvalidDataException) { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
         return new(game, mods.Values.OrderBy(mod => mod.Name, StringComparer.OrdinalIgnoreCase).ToArray());
 
         void Collect(string root, string? item = null)
@@ -102,6 +114,11 @@ public static class Discovery
         return new($"jar:{path}", Path.GetFileNameWithoutExtension(path), path, "", null,
             manifest.ContainsKey("Premain-Class") ? ModKind.Agent : ModKind.Library, []);
     }
+
+    // PZO's installer puts its engine next to the game, outside the Workshop mod
+    internal static string OptimiserKey(string game) => $"jar:{Path.GetFullPath(Path.Combine(game, OptimiserJar))}";
+    internal static bool IsOptimiserEngine(Mod mod) => mod.Kind == ModKind.Agent
+        && Path.GetFileName(mod.Source).Equals(OptimiserJar, StringComparison.OrdinalIgnoreCase);
 
     internal static IEnumerable<string> InfoFiles(string root) => Directories(root)
         .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))

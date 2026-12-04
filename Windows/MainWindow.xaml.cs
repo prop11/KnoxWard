@@ -26,7 +26,6 @@ public partial class MainWindow : Window
     private readonly Library library;
     private readonly bool fixture;
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
-    private readonly DispatcherTimer updates = new() { Interval = TimeSpan.FromMinutes(2) };
     private bool importing;
     private LibraryFilter filter;
     private bool working;
@@ -77,9 +76,7 @@ public partial class MainWindow : Window
                 return;
             }
             await ScanLibrary();
-            updates.Start();
         };
-        updates.Tick += async (_, _) => await ScanLibrary(quiet: true);
         Closing += (_, args) =>
         {
             if (working || running is { HasExited: false })
@@ -208,7 +205,6 @@ public partial class MainWindow : Window
         ImportActions.Visibility = JarButton.Visibility = importing ? Visibility.Visible : Visibility.Collapsed;
         LibraryFilters.Visibility = importing ? Visibility.Collapsed : Visibility.Visible;
         BulkButton.IsEnabled = selected.Count != 0;
-        ScanLabel.Text = importing ? "Find mods" : "Check updates";
         RenderPause();
         LibraryView.Tag = importing ? null : "Active";
         ImportView.Tag = importing ? "Active" : null;
@@ -297,7 +293,7 @@ public partial class MainWindow : Window
         Refresh();
     }
 
-    private async void AddSelected(object sender, RoutedEventArgs e)
+    private void AddSelected(object sender, RoutedEventArgs e)
     {
         if (working || selected.Count == 0)
             return;
@@ -308,10 +304,10 @@ public partial class MainWindow : Window
         library.Save();
         importing = false;
         Refresh();
-        await ScanLibrary(completion: $"Added {count} mods to {Profile.Name}.");
+        Status.Text = $"Added {count} mods to {Profile.Name}.";
     }
 
-    private async void ToggleMod(object sender, RoutedEventArgs e)
+    private void ToggleMod(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry)
             return;
@@ -321,7 +317,7 @@ public partial class MainWindow : Window
         library.Save();
         Refresh(entry.Mod.Key);
         if (enabled)
-            await ScanLibrary(completion: $"{entry.Mod.Name} enabled in {Profile.Name}.");
+            Status.Text = $"{entry.Mod.Name} enabled in {Profile.Name}.";
     }
 
     private async void ImportJar(object sender, RoutedEventArgs e)
@@ -342,7 +338,7 @@ public partial class MainWindow : Window
         }, canScan: true);
     }
 
-    private async void SetupBuddy(object sender, RoutedEventArgs e)
+    private void SetupBuddy(object sender, RoutedEventArgs e)
     {
         if (working || fixture)
             return;
@@ -350,7 +346,7 @@ public partial class MainWindow : Window
         if (entry is null || entry.Missing)
         {
             Workshop(Discovery.BuddyItem);
-            Status.Text = "Subscribe to ZombieBuddy in Steam. KnoxWard will detect it when the download finishes.";
+            Status.Text = "Subscribe to ZombieBuddy in Steam. When the download finishes, press Scan for new mods.";
             return;
         }
         Profile.Enabled.TryAdd(entry.Mod.Key, null);
@@ -358,20 +354,21 @@ public partial class MainWindow : Window
         importing = false;
         Search.Clear();
         Refresh(entry.Mod.Key);
-        await ScanLibrary(completion: "ZombieBuddy configured. Review the downloaded runtime to allow it in this profile.");
+        Status.Text = "ZombieBuddy configured. Review the downloaded runtime to allow it in this profile.";
     }
 
-    private async void CheckUpdates(object sender, RoutedEventArgs e)
+    private async void ScanNewMods(object sender, RoutedEventArgs e)
     {
         if (importing && Discovery.IsItem(Search.Text.Trim()) && !Mods.Items.OfType<ModRow>().Any())
             Workshop(Search.Text.Trim());
         else
-            await ScanLibrary();
+            await ScanLibrary(retry: true);
     }
 
-    private async Task ScanLibrary(bool quiet = false, string? completion = null)
+    // Only mods without a result get scanned. Play checks the files of every enabled mod again before it starts.
+    private async Task ScanLibrary(bool retry = false)
     {
-        if (fixture || (quiet && library.State.ScansPaused))
+        if (fixture)
             return;
         await Work(async (progress, token) =>
         {
@@ -379,16 +376,19 @@ public partial class MainWindow : Window
             library.Import(Discovery.Find(library.State.Game));
             await Dispatcher.InvokeAsync(() => Refresh());
             if (library.State.ScansPaused)
-                return completion ?? $"{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
-            await library.PrepareScanner(progress, token);
+                return $"{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
             var required = library.State.Profiles.SelectMany(profile => profile.Enabled.Keys).ToHashSet();
             foreach (var profile in library.State.Profiles)
             {
                 try { required.UnionWith(library.Resolve(profile).Select(entry => entry.Mod.Key)); }
                 catch (Exception error) when (error is MissingDependencyException or InvalidDataException) { }
             }
-            var checkedEntries = library.State.Entries.Values.Where(entry => !entry.Missing && (entry.Mod.Kind != ModKind.Game || required.Contains(entry.Mod.Key)));
-            foreach (var entry in checkedEntries.OrderByDescending(entry => required.Contains(entry.Mod.Key)))
+            var fresh = library.State.Entries.Values.Where(entry => library.NeedsScan(entry, retry)
+                && (entry.Mod.Kind != ModKind.Game || required.Contains(entry.Mod.Key)))
+                .OrderByDescending(entry => required.Contains(entry.Mod.Key)).ToArray();
+            if (fresh.Length != 0)
+                await library.PrepareScanner(progress, token);
+            foreach (var entry in fresh)
             {
                 token.ThrowIfCancellationRequested();
                 try { await library.Refresh(entry, progress, token); }
@@ -397,8 +397,8 @@ public partial class MainWindow : Window
             }
             var pending = library.State.Entries.Values.Count(entry => entry.Current?.Decision == VersionDecision.Pending && entry.Issue is null);
             var blocked = library.State.Entries.Values.Count(entry => entry.Issue is not null);
-            return completion ?? $"{library.State.Entries.Count} mods detected  /  {pending} awaiting review  /  {blocked} scan issues";
-        }, quiet, canScan: true);
+            return $"{library.State.Entries.Count} mods detected  /  {pending} awaiting review  /  {blocked} scan issues";
+        }, canScan: true);
     }
 
     private void Review(bool approve)
@@ -463,7 +463,7 @@ public partial class MainWindow : Window
         Refresh(entry.Mod.Key);
     }
 
-    private async void ResolveDependencies(object sender, RoutedEventArgs e)
+    private void ResolveDependencies(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry)
             return;
@@ -481,7 +481,8 @@ public partial class MainWindow : Window
             foreach (var dependency in required)
                 Profile.Enabled.TryAdd(dependency.Mod.Key, null);
             library.Save();
-            await ScanLibrary(completion: $"{required.Length} dependencies ready for review.");
+            Refresh();
+            Status.Text = $"{required.Length} dependencies ready for review.";
         }
         catch (MissingDependencyException error) { OfferDependency(error); }
         catch (InvalidDataException error) { Status.Text = error.Message; }
@@ -561,7 +562,7 @@ public partial class MainWindow : Window
         }, canScan: true);
     }
 
-    private async Task Work(Func<Action<string>, CancellationToken, Task<string>> operation, bool quiet = false, bool canScan = false)
+    private async Task Work(Func<Action<string>, CancellationToken, Task<string>> operation, bool canScan = false)
     {
         if (working)
             return;
@@ -589,8 +590,7 @@ public partial class MainWindow : Window
                                             or ScanPausedException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
         {
             Status.Text = error.Message.ReplaceLineEndings(" ");
-            if (!quiet)
-                EditDialog.Confirm(this, "Profile needs attention", error.Message, "OK", cancel: false);
+            EditDialog.Confirm(this, "Profile needs attention", error.Message, "OK", cancel: false);
         }
         finally
         {

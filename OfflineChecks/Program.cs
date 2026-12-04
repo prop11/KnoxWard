@@ -136,7 +136,9 @@ try
     var local = CreateMod(Path.Combine(home, "mods", "LibraryMod"), "LibraryMod", "");
     library.Import(Discovery.Find(home: home, libraries: [steam]));
     Require(library.Resolve(profile).Last() == example, "The dependent mod must follow its dependencies.");
+    Require(library.NeedsScan(example), "A mod that was never checked skipped its scan.");
     var first = await library.Refresh(example, _ => { });
+    Require(!library.NeedsScan(example), "A checked mod would be scanned again.");
     Require(first.Decision == VersionDecision.Pending && first.Findings.Any(finding => finding.Access == "Files"), "First install did not request review.");
     library.Decide(example, first, approve: true);
     await library.Refresh(example, _ => { });
@@ -161,10 +163,33 @@ try
     Require(Directory.EnumerateFiles(itemMods, "Example.jar", SearchOption.AllDirectories).Count() == 1, "Verified mod not staged.");
     GameLaunch.StageGame(plan, _ => { });
     Require(File.Exists(plan.Executable), "Private copy of the fixture game was not prepared.");
+    Require(Directory.Exists(Path.Combine(itemMods, "Example")), "The staged mod lost its folder name.");
+    Require(plan.Arguments.Contains("zombie.gameStates.MainScreenState"), "A profile without PZO must use the game's main class.");
+
+    File.WriteAllText(Path.Combine(game, "ProjectZomboid64.json"),
+        """{"vmArgs":["-Xmx9g","-XX:+UseShenandoahGC","-XX:OnError=calc","-agentlib:zbNative","-XX:ErrorFile=x.log","-Dpath=1"]}""");
+    WriteJar(Path.Combine(game, "PZOptimEngine.jar"), "engine", "Premain-Class: com.pzoptimizer.PZOptimAgent\r\n");
+    CreateMod(Path.Combine(workshop, "3787481250", "mods", "MPOptimiser"), "MPOptimizer", "");
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    var optimised = new Profile();
+    optimised.Enabled["steam:3787481250:MPOptimizer"] = null;
+    var engine = library.Resolve(optimised).Single(entry => entry.Mod.Kind == ModKind.Agent);
+    await library.Refresh(library.State.Entries["steam:3787481250:MPOptimizer"], _ => { });
+    await ExpectAsync<InvalidDataException>(() => library.Verify(optimised, _ => { }));
+    library.Decide(engine, engine.Current!, approve: true);
+    var tuned = GameLaunch.Prepare(library, optimised, await library.Verify(optimised, _ => { })).Arguments;
+    var entryPoint = tuned.ToList().IndexOf("com.pzoptimizer.PZOEntrypoint");
+    Require(entryPoint > 0 && tuned[entryPoint - 1].Split(';')[0].EndsWith("PZOptimEngine.jar", StringComparison.Ordinal)
+        && !tuned.Any(argument => argument.StartsWith("-javaagent:", StringComparison.Ordinal)), "PZO was not started from its own entry point.");
+    Require(tuned.Contains("-Xmx9g") && tuned.Contains("-XX:+UseShenandoahGC") && tuned.Contains("-Dpzo.managed=true")
+        && !tuned.Any(argument => argument.Contains("OnError") || argument.Contains("ErrorFile") || argument.StartsWith("-agentlib")),
+        "The game's JVM settings were not carried over safely.");
+
     antivirus.Block = true;
     WriteJar(modJar, "bad update", "");
     await ExpectAsync<InvalidDataException>(() => library.Refresh(example, _ => { }));
     Require(example.Current is null && example.Issue is not null, "Blocked update was exposed as approved.");
+    Require(!library.NeedsScan(example) && library.NeedsScan(example, retry: true), "A failed scan must be retried only on request.");
     Require((await library.Verify(profile, _ => { })).Last().Digest == first.Digest, "A blocked update broke the verified rollback.");
     profile.Enabled[example.Mod.Key] = null;
     var overrideDigest = library.SourceDigest(example);

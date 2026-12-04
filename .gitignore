@@ -1,7 +1,3 @@
 bin/
 obj/
 dist/
-__pycache__/
-/app.py
-/manager.py
-/test_manager.py
