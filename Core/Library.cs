@@ -1,0 +1,375 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace PzMods;
+
+public sealed record PackageFile(string Relative, string Path);
+
+internal static class PackageFiles
+{
+    internal static IEnumerable<PackageFile> List(string root)
+    {
+        var attributes = File.GetAttributes(root);
+        RejectLink(root, attributes);
+        if ((attributes & FileAttributes.Directory) == 0)
+            return [new(Path.GetFileName(root), root)];
+        return Walk(root).OrderBy(file => file.Relative, StringComparer.Ordinal);
+
+        IEnumerable<PackageFile> Walk(string directory)
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+            {
+                var entry = File.GetAttributes(path);
+                RejectLink(path, entry);
+                if ((entry & FileAttributes.Directory) != 0)
+                {
+                    foreach (var child in Walk(path))
+                        yield return child;
+                }
+                else
+                    yield return new(Path.GetRelativePath(root, path), path);
+            }
+        }
+    }
+
+    internal static string Digest(string root, CancellationToken cancellationToken = default)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024];
+        foreach (var file in List(root))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            hash.AppendData(Encoding.UTF8.GetBytes(file.Relative.Replace('\\', '/') + '\0'));
+            using var stream = File.OpenRead(file.Path);
+            using var fileHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            int count;
+            while ((count = stream.Read(buffer)) != 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                fileHash.AppendData(buffer.AsSpan(0, count));
+            }
+            hash.AppendData(fileHash.GetHashAndReset());
+        }
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    internal static void Copy(string source, string destination, CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in List(source))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var target = Path.Combine(destination, file.Relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            if (!cancellationToken.CanBeCanceled)
+                File.Copy(file.Path, target, true);
+            else
+            {
+                using var input = File.OpenRead(file.Path);
+                using var output = File.Create(target);
+                input.CopyToAsync(output, cancellationToken).GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    internal static void RejectLink(string path, FileAttributes attributes)
+    {
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException($"Package contains a link or junction: {path}");
+    }
+}
+
+internal static class Disk
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    internal static T Read<T>(string path, T fallback) => File.Exists(path)
+        ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? fallback : fallback;
+
+    internal static void Write<T>(string path, T value) => WriteText(path, JsonSerializer.Serialize(value, Options));
+
+    internal static void WriteText(string path, string value)
+    {
+        var directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
+        var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            File.WriteAllText(temporary, value);
+            File.Move(temporary, path, true);
+        }
+        finally { File.Delete(temporary); }
+    }
+}
+
+public enum VersionDecision { Pending, Approved, Denied }
+
+public sealed record Revision(Mod Mod, string Digest, DateTimeOffset CheckedAt, string Antivirus, Finding[] Findings,
+    VersionDecision Decision = VersionDecision.Pending, string? Scanner = null, bool AntivirusSkipped = false);
+
+public sealed class LibraryEntry
+{
+    public required Mod Mod { get; set; }
+    public string? Latest { get; set; }
+    public string? Issue { get; set; }
+    public bool Missing { get; set; }
+    public ConcurrentDictionary<string, Revision> Revisions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Revision? Current => Latest is null ? null : Revisions.GetValueOrDefault(Latest);
+}
+
+public sealed class Profile
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "Default";
+    public bool Internet { get; set; }
+    public Dictionary<string, string?> Enabled { get; init; } = [];
+}
+
+public sealed class LibraryState
+{
+    public string? Game { get; set; }
+    public string? SteamProfile { get; set; }
+    public string? SelectedProfile { get; set; }
+    public bool ScansPaused { get; set; }
+    public List<Profile> Profiles { get; init; } = [new()];
+    public ConcurrentDictionary<string, LibraryEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class Library(string root, IAntivirus scanner)
+{
+    public LibraryState State { get; } = Disk.Read(Path.Combine(root, "library.json"), new LibraryState());
+    public string Root => root;
+    public string ScannerName => scanner.Name;
+    public Task PrepareScanner(Action<string> progress, CancellationToken cancellationToken = default) => scanner.Prepare(progress, cancellationToken);
+    public string SourceDigest(LibraryEntry entry) => PackageFiles.Digest(entry.Mod.Source);
+    public void Save() => Disk.Write(Path.Combine(root, "library.json"), State);
+    public string ProfileFolder(Profile profile) => Path.Combine(root, "profiles", profile.Id);
+
+    public void Import(DiscoveryResult discovery)
+    {
+        State.Game ??= discovery.Game;
+        foreach (var mod in discovery.Mods)
+        {
+            if (State.Entries.TryGetValue(mod.Key, out var entry))
+                entry.Mod = mod;
+            else
+                State.Entries.TryAdd(mod.Key, new() { Mod = mod });
+        }
+        foreach (var entry in State.Entries.Values)
+            entry.Missing = !File.Exists(entry.Mod.Source) && !Directory.Exists(entry.Mod.Source);
+        Save();
+    }
+
+    public void Decide(LibraryEntry entry, Revision revision, bool approve)
+    {
+        entry.Revisions[revision.Digest] = revision with { Decision = approve ? VersionDecision.Approved : VersionDecision.Denied };
+        Save();
+    }
+
+    public string Snapshot(Revision revision)
+    {
+        if (revision.Digest.Length != 64 || !revision.Digest.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Invalid snapshot ID.");
+        return Path.Combine(Packages(revision.Mod.Key), revision.Digest);
+    }
+
+    public Task<Revision> Refresh(LibraryEntry entry, Action<string> progress, CancellationToken cancellationToken = default, bool allowNewScan = true)
+        => RefreshCore(entry, progress, cancellationToken, allowNewScan, null);
+
+    public Task<Revision> AllowWithoutScan(LibraryEntry entry, string confirmedDigest, Action<string> progress)
+        => RefreshCore(entry, progress, CancellationToken.None, false, confirmedDigest);
+
+    private async Task<Revision> RefreshCore(LibraryEntry entry, Action<string> progress, CancellationToken cancellationToken,
+        bool allowNewScan, string? confirmedDigest)
+    {
+        var mod = entry.Mod;
+        try
+        {
+            var digest = PackageFiles.Digest(mod.Source, cancellationToken);
+            if (confirmedDigest is not null && digest != confirmedDigest)
+                throw new IOException("The mod changed after the warning was shown. Review the new version first.");
+            var previous = entry.Latest;
+            entry.Latest = digest;
+            entry.Missing = false;
+            entry.Revisions.TryGetValue(digest, out var cached);
+            if (confirmedDigest is null && digest == previous && cached is not null && HasCurrentResult(cached)
+                && Directory.Exists(Snapshot(cached)) && PackageFiles.Digest(Snapshot(cached), cancellationToken) == digest)
+            {
+                entry.Issue = null;
+                return cached;
+            }
+            if (!allowNewScan && confirmedDigest is null)
+                throw new ScanPausedException($"{mod.Name} needs an antivirus scan. Resume scans or explicitly allow this version without one.");
+
+            progress(confirmedDigest is null ? $"Scanning {mod.Name} with {scanner.Name}" : $"Checking the exact version of {mod.Name}");
+            var packageRoot = Packages(mod.Key);
+            var stage = Path.Combine(packageRoot, "incoming-" + Guid.NewGuid().ToString("N"));
+            var payload = Path.Combine(stage, "files");
+            try
+            {
+                PackageFiles.Copy(mod.Source, payload, cancellationToken);
+                if (PackageFiles.Digest(payload, cancellationToken) != digest)
+                    throw new IOException("The source changed while it was being copied. Try again after the update completes.");
+                var report = confirmedDigest is null
+                    ? await scanner.Scan(payload, cancellationToken).ConfigureAwait(false)
+                    : "Antivirus scan skipped at the user's request.";
+                var findings = Inspection.Inspect(payload, cancellationToken);
+                ValidatePackage(mod, payload);
+                if (PackageFiles.Digest(payload, cancellationToken) != digest)
+                    throw new IOException("The package changed while it was being scanned.");
+                cancellationToken.ThrowIfCancellationRequested();
+                var decision = confirmedDigest is not null ? VersionDecision.Approved
+                    : previous == digest && cached is not null ? cached.Decision
+                    : mod.Kind == ModKind.Game && findings.Count == 0 ? VersionDecision.Approved : VersionDecision.Pending;
+                var result = new Revision(mod, digest, DateTimeOffset.UtcNow, report, [.. findings],
+                    decision, confirmedDigest is null ? scanner.Name : null, confirmedDigest is not null);
+                var destination = Snapshot(result);
+                if (Directory.Exists(destination))
+                {
+                    if (PackageFiles.Digest(destination) != digest)
+                        Directory.Move(destination, Path.Combine(packageRoot, "invalid-" + Guid.NewGuid().ToString("N")));
+                }
+                if (!Directory.Exists(destination))
+                    Directory.Move(payload, destination);
+                entry.Revisions[digest] = result;
+                entry.Issue = null;
+                return result;
+            }
+            finally
+            {
+                if (Directory.Exists(stage))
+                    Directory.Delete(stage, true);
+            }
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            entry.Missing = !File.Exists(mod.Source) && !Directory.Exists(mod.Source);
+            entry.Issue = error.Message;
+            throw;
+        }
+        finally { Save(); }
+    }
+
+    public IReadOnlyList<LibraryEntry> Resolve(Profile profile)
+    {
+        var ordered = new List<LibraryEntry>();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var byId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in profile.Enabled.Keys)
+            Add(State.Entries.GetValueOrDefault(key) ?? throw new InvalidDataException($"A profile entry is missing: {key}"));
+        return ordered;
+
+        void Add(LibraryEntry entry)
+        {
+            if (visited.Contains(entry.Mod.Key))
+                return;
+            if (!visiting.Add(entry.Mod.Key))
+                throw new InvalidDataException($"Circular dependency at {entry.Mod.Name}.");
+            var pin = profile.Enabled.GetValueOrDefault(entry.Mod.Key);
+            var mod = pin is null ? entry.Mod : entry.Revisions.GetValueOrDefault(pin)?.Mod ?? entry.Mod;
+            if (mod.Package && !byId.TryAdd(mod.ModId, mod.Key) && byId[mod.ModId] != mod.Key)
+                throw new InvalidDataException($"Two packages provide {mod.ModId}. Enable just one version.");
+            foreach (var dependency in mod.Requires)
+            {
+                var candidates = State.Entries.Values.Where(candidate => candidate.Mod.Package
+                    && candidate.Mod.ModId.Equals(dependency, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var enabled = candidates.Where(candidate => profile.Enabled.ContainsKey(candidate.Mod.Key)).ToArray();
+                if (enabled.Length > 1 || (enabled.Length == 0 && candidates.Length > 1))
+                    throw new InvalidDataException($"{mod.Name} has multiple providers for {dependency}. Enable the intended provider.");
+                var match = enabled.FirstOrDefault() ?? candidates.FirstOrDefault();
+                if (match is null)
+                    throw new MissingDependencyException(mod.Name, dependency);
+                Add(match);
+            }
+            visiting.Remove(entry.Mod.Key);
+            visited.Add(entry.Mod.Key);
+            ordered.Add(entry);
+        }
+    }
+
+    public async Task<IReadOnlyList<Revision>> Verify(Profile profile, Action<string> progress, CancellationToken cancellationToken = default,
+        bool allowNewScans = true)
+    {
+        var approved = new List<Revision>();
+        foreach (var entry in Resolve(profile))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var pin = profile.Enabled.GetValueOrDefault(entry.Mod.Key);
+            Revision revision;
+            if (pin is not null)
+            {
+                revision = entry.Revisions.GetValueOrDefault(pin) ?? throw new InvalidDataException($"Pinned version is missing for {entry.Mod.Name}.");
+                if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
+                    throw new InvalidDataException($"The verified copy of {entry.Mod.Name} has changed.");
+                if (!HasCurrentResult(revision))
+                {
+                    if (!allowNewScans)
+                        throw new ScanPausedException($"The pinned version of {entry.Mod.Name} still needs a {scanner.Name} scan.");
+                    progress($"Scanning pinned version of {entry.Mod.Name} with {scanner.Name}");
+                    var report = await scanner.Scan(Snapshot(revision), cancellationToken).ConfigureAwait(false);
+                    if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
+                        throw new InvalidDataException($"The pinned copy of {entry.Mod.Name} changed during its scan.");
+                    revision = revision with { Scanner = scanner.Name, Antivirus = report, CheckedAt = DateTimeOffset.UtcNow };
+                    entry.Revisions[pin] = revision;
+                    Save();
+                }
+            }
+            else
+                revision = await Refresh(entry, progress, cancellationToken, allowNewScans).ConfigureAwait(false);
+            if (revision.Decision != VersionDecision.Approved)
+                throw new InvalidDataException($"{entry.Mod.Name} needs approval for this exact version. Open its scan report to approve it or choose a verified rollback.");
+            if (PackageFiles.Digest(Snapshot(revision), cancellationToken) != revision.Digest)
+                throw new InvalidDataException($"The verified copy of {entry.Mod.Name} has changed.");
+            approved.Add(revision);
+        }
+        return approved;
+    }
+
+    private bool HasCurrentResult(Revision revision) => revision.AntivirusSkipped || revision.Scanner == scanner.Name;
+
+    private string Packages(string key) => Path.Combine(root, "packages", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+
+    private static void ValidatePackage(Mod mod, string payload)
+    {
+        if (!mod.Package)
+        {
+            var staged = Discovery.ReadJar(Path.Combine(payload, Path.GetFileName(mod.Source)));
+            if (staged.Kind != mod.Kind)
+                throw new InvalidDataException("The update changed the loading method. Refresh the library before using it.");
+            return;
+        }
+        var infos = Discovery.InfoFiles(payload).ToArray();
+        if (infos.Length == 0)
+            throw new InvalidDataException("The package contains no Build 42 mod.info.");
+        foreach (var info in infos)
+        {
+            var data = Discovery.ReadInfo(info);
+            if (data.GetValueOrDefault("id") != mod.ModId)
+                throw new InvalidDataException("The package changed its mod ID or contains conflicting IDs.");
+            var folder = Path.GetDirectoryName(info)!;
+            foreach (var jar in data.Where(pair => Discovery.JarField(pair.Key) && pair.Value.Length != 0).Select(pair => pair.Value))
+            {
+                if (Path.IsPathRooted(jar) || jar.Contains(':'))
+                    throw new InvalidDataException("The mod refers to a Java archive outside its package.");
+                var dirs = Path.GetFileName(folder) == "common"
+                    ? Directory.EnumerateDirectories(payload).Where(path => Path.GetFileName(path).StartsWith("42", StringComparison.Ordinal)).Prepend(folder) : [folder];
+                var paths = dirs.Select(path => Path.GetFullPath(Path.Combine(path, jar))).ToArray();
+                if (paths.Any(path => Path.GetRelativePath(payload, path).StartsWith("..", StringComparison.Ordinal)))
+                    throw new InvalidDataException("The mod refers to a Java archive outside its package.");
+                if (!paths.Any(File.Exists))
+                    throw new InvalidDataException($"Required Java archive is missing: {jar}");
+            }
+        }
+    }
+}
+
+public sealed class MissingDependencyException(string mod, string id) : Exception($"{mod} requires {id}, which is missing from the library.")
+{
+    public string Dependency { get; } = id;
+}
+
+public sealed class ScanPausedException(string message) : Exception(message);

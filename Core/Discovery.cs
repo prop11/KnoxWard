@@ -1,0 +1,200 @@
+using Microsoft.Win32;
+using System.IO.Compression;
+using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
+
+namespace PzMods;
+
+public enum ModKind { Game, ZombieBuddy, Agent, Library }
+
+public sealed record Mod(string Key, string Name, string Source, string ModId, string? WorkshopId,
+    ModKind Kind, string[] Requires, string? MinBuild = null, string? MaxBuild = null,
+    string? MinBuddy = null, string? MaxBuddy = null)
+{
+    public bool Package => Kind is ModKind.Game or ModKind.ZombieBuddy;
+    public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
+}
+
+public sealed record DiscoveryResult(string? Game, IReadOnlyList<Mod> Mods);
+
+public static class Discovery
+{
+    public const string AppId = "108600";
+    public const string BuddyItem = "3619862853";
+    public const string BuddyId = "ZombieBuddy";
+    public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
+
+    public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
+    {
+        home ??= UserZomboid;
+        libraries ??= OperatingSystem.IsWindows() ? SteamLibraries() : [];
+        game ??= FindGame(libraries);
+        var mods = new Dictionary<string, Mod>(StringComparer.OrdinalIgnoreCase);
+        foreach (var library in libraries)
+        {
+            var content = Path.Combine(library, "steamapps", "workshop", "content", AppId);
+            foreach (var item in Directories(content).Where(path => IsItem(Path.GetFileName(path))))
+                Collect(Path.Combine(item, "mods"), Path.GetFileName(item));
+        }
+        Collect(Path.Combine(home, "mods"));
+        foreach (var item in Directories(Path.Combine(home, "Workshop")))
+            Collect(Path.Combine(item, "Contents", "mods"));
+        if (game is not null)
+            Collect(Path.Combine(game, "mods"));
+        return new(game, mods.Values.OrderBy(mod => mod.Name, StringComparer.OrdinalIgnoreCase).ToArray());
+
+        void Collect(string root, string? item = null)
+        {
+            foreach (var folder in Directories(root))
+            {
+                if (Path.GetFileName(folder).Equals("examplemod", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    var mod = ReadPackage(folder, item);
+                    if (mod is not null)
+                        mods.TryAdd(mod.Key, mod);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (item is null && Directory.Exists(root))
+                foreach (var jar in Directory.EnumerateFiles(root, "*.jar"))
+                {
+                    try
+                    {
+                        var mod = ReadJar(jar);
+                        mods.TryAdd(mod.Key, mod);
+                    }
+                    catch (InvalidDataException) { }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+        }
+    }
+
+    public static Mod? ReadPackage(string folder, string? workshopId = null)
+    {
+        var files = InfoFiles(folder).Select(ReadInfo).ToArray();
+        var info = files.FirstOrDefault(data => data.TryGetValue("id", out var id) && ValidId(id));
+        if (info is null)
+            return null;
+        var id = info["id"];
+        var usesJava = files.Any(data => data.Any(pair => JarField(pair.Key) && pair.Value.Length != 0));
+        var requires = files.SelectMany(data => data.GetValueOrDefault("require", "").Split(','))
+            .Select(value => value.Trim().TrimStart('\\')).Where(value => value.Length != 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (usesJava && !id.Equals(BuddyId, StringComparison.OrdinalIgnoreCase))
+            requires.Add(BuddyId);
+        var root = Path.GetFullPath(folder);
+        var key = workshopId is null ? $"local:{root}" : $"steam:{workshopId}:{id}";
+        return new(key, info.GetValueOrDefault("name", id), root, id, workshopId,
+            usesJava ? ModKind.ZombieBuddy : ModKind.Game, [.. requires], info.GetValueOrDefault("versionMin"),
+            info.GetValueOrDefault("versionMax"), info.GetValueOrDefault("ZBVersionMin"), info.GetValueOrDefault("ZBVersionMax"));
+    }
+
+    public static Mod ReadJar(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (!Path.GetExtension(path).Equals(".jar", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a Java archive with the .jar extension.");
+        using var zip = ZipFile.OpenRead(path);
+        var manifest = Manifest(zip);
+        return new($"jar:{path}", Path.GetFileNameWithoutExtension(path), path, "", null,
+            manifest.ContainsKey("Premain-Class") ? ModKind.Agent : ModKind.Library, []);
+    }
+
+    internal static IEnumerable<string> InfoFiles(string root) => Directories(root)
+        .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))
+        .OrderByDescending(path => Version.Parse(Path.GetFileName(path).Contains('.') ? Path.GetFileName(path) : "42.0"))
+        .Prepend(Path.Combine(root, "common")).Select(path => Path.Combine(path, "mod.info")).Where(File.Exists);
+
+    internal static Dictionary<string, string> ReadInfo(string path)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in File.ReadLines(path))
+        {
+            var split = line.IndexOf('=');
+            if (split > 0)
+                result[line[..split].Trim()] = line[(split + 1)..].Trim();
+        }
+        return result;
+    }
+
+    internal static bool JarField(string name) => Regex.IsMatch(name, @"^javaJarFile\d*$", RegexOptions.IgnoreCase);
+    internal static bool ValidId(string value) => Regex.IsMatch(value, @"^[^\s,{}=\\/]+$");
+    public static bool IsItem(string value) => Regex.IsMatch(value, @"^[0-9]{1,20}$");
+
+    internal static Dictionary<string, string> Manifest(ZipArchive zip)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var entry = zip.GetEntry("META-INF/MANIFEST.MF");
+        if (entry is null)
+            return result;
+        // Signed archives can have a large per-file section. Only load the bounded main section.
+        using var content = new BufferedStream(entry.Open());
+        using var header = new MemoryStream();
+        var lineBytes = 0;
+        while (content.ReadByte() is var value && value != -1)
+        {
+            header.WriteByte((byte)value);
+            if (value == '\n')
+            {
+                if (lineBytes == 0)
+                    break;
+                lineBytes = 0;
+            }
+            else if (value != '\r')
+                lineBytes++;
+            if (header.Length > 1_048_576)
+                throw new InvalidDataException("The JAR main manifest section is too large.");
+        }
+        header.Position = 0;
+        using var reader = new StreamReader(header);
+        string? key = null;
+        while (reader.ReadLine() is { Length: > 0 } line)
+        {
+            if (line[0] == ' ' && key is not null)
+                result[key] += line[1..];
+            else if (line.IndexOf(':') is var split && split > 0)
+            {
+                key = line[..split];
+                if (!result.TryAdd(key, line[(split + 1)..].TrimStart()))
+                    throw new InvalidDataException($"Duplicate manifest attribute: {key}");
+            }
+        }
+        return result;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static string[] SteamLibraries()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+        if (key?.GetValue("SteamPath") is not string root)
+            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
+        var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+        var paths = File.Exists(vdf) ? Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"\\r\\n]+)\"")
+            .Select(match => match.Groups[1].Value.Replace("\\\\", "\\")) : [];
+        return paths.Prepend(root).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static string? FindGame(IEnumerable<string> libraries)
+    {
+        foreach (var library in libraries)
+        {
+            var apps = Path.Combine(library, "steamapps");
+            var manifest = Path.Combine(apps, $"appmanifest_{AppId}.acf");
+            if (!File.Exists(manifest))
+                continue;
+            var match = Regex.Match(File.ReadAllText(manifest), "\"installdir\"\\s+\"([^\"\\\\/]+)\"");
+            if (match.Success)
+            {
+                var game = Path.Combine(apps, "common", match.Groups[1].Value);
+                if (File.Exists(Path.Combine(game, "ProjectZomboid64.json")))
+                    return game;
+            }
+        }
+        return null;
+    }
+
+    private static IEnumerable<string> Directories(string path) => Directory.Exists(path) ? Directory.EnumerateDirectories(path) : [];
+}
