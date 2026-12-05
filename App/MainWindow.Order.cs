@@ -16,7 +16,7 @@ public partial class MainWindow
     private Point grabbed, pointer;
     private bool dragging;
     private readonly DispatcherTimer edgeScroll = new() { Interval = TimeSpan.FromMilliseconds(30) };
-    private IReadOnlyList<Conflict> clashes = [];
+    internal IReadOnlyList<Conflict> clashes = [];
     private string? clashSignature;
     private Task? indexing;
 
@@ -57,10 +57,6 @@ public partial class MainWindow
         var look = clashes.Count(conflict => !conflict.Decided);
         ConflictsButton.IsVisible = clashes.Count != 0;
         ConflictsButton.Content = look == 0 ? $"Conflicts ({clashes.Count})" : $"Conflicts ({look} to look at)";
-        // Out of load order, only what the order can't fix: two versions of a mod, or mods that say they clash
-        var serious = clashes.Count(conflict => !conflict.Decided && !conflict.Fixable);
-        LibraryConflictsButton.IsVisible = !ordering && !importing && serious != 0;
-        LibraryConflictsButton.Content = $"Conflicts ({serious})";
     }
 
     // Each choice redoes the list, so the window reopens on what is left

@@ -157,14 +157,14 @@ public static partial class Conflicts
                     $"{mods[late].Name} replaces {Count(pair.Files.Count, "file")} of {mods[early].Name}. " + (why ?? kept), true, hint?.After == late));
             if (pair.Lua.Count != 0)
                 result.Add(new(ConflictKind.Lua, mods[late].Key, mods[early].Key, [.. pair.Lua.Order()],
-                    $"Both change {Shorten(pair.Lua)} in Lua, and the later one wins. " + (why ?? kept), true, hint?.After == late));
+                    $"{mods[late].Name} and {mods[early].Name} both change {Shorten(pair.Lua)} in Lua, and the one that loads later wins. " + (why ?? kept), true, hint?.After == late));
             if (pair.Scripts.Count != 0)
             {
                 var winner = pair.ScriptWinner!;
                 var loser = winner == mods[a].Key ? mods[b] : mods[a];
                 var name = mods[place[winner]].Name;
                 result.Add(new(ConflictKind.Script, winner, loser.Key, [.. pair.Scripts.Order()],
-                    $"Both define {Shorten(pair.Scripts)}. The game reads script files by name, not load order, so {name}'s values win where they differ whatever the order.",
+                    $"{name} and {loser.Name} both define {Shorten(pair.Scripts)}. The game reads script files by name, not load order, so {name}'s values win where they differ whatever the order.",
                     false, false));
             }
         }

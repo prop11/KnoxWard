@@ -492,6 +492,9 @@ try
             "Files the game reads from every mod, or identical files, were counted as conflicts.");
         Require(clashList.Where(conflict => conflict.Kind == ConflictKind.Lua).All(conflict => conflict.Decided && Id(conflict.Winner) == "Holster"), "The Lua wrap was not marked as sorted out.");
         Require(LoadOrder.Check(clashLibrary, clashing).Count == clashList.Count, "Checking the order clashList different conflicts than sorting.");
+        string ClashName(string key) => clashLibrary.State.Entries[key].Mod.Name;
+        Require(clashList.All(conflict => conflict.Reason.Contains(ClashName(conflict.Winner), StringComparison.Ordinal) && conflict.Reason.Contains(ClashName(conflict.Loser), StringComparison.Ordinal)),
+            "A conflict doesn't say which two mods it is about: " + string.Join(" / ", clashList.Select(conflict => conflict.Reason)));
 
         // An updated mod is read again, and only that one
         Put(holster, "media/lua/client/Holster.lua", "local old = GunMenu.open\nfunction GunMenu.open()\n    old()\nend\nfunction GunMenu.close()\nend\n");

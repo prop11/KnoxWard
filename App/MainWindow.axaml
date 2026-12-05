@@ -77,7 +77,7 @@
     </Border>
 
     <Grid Grid.Column="1" Margin="25,21,25,12">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Border x:Name="Banner" Height="154" CornerRadius="15" BorderBrush="#35465A" BorderThickness="1" Margin="0,0,0,20" ClipToBounds="True">
         <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#192737"/><GradientStop Color="#344862" Offset="1"/></LinearGradientBrush></Border.Background>
         <Grid>
@@ -135,7 +135,6 @@
           <Button x:Name="AllMods" Classes="TextButton" Content="All mods" Click="FilterAll" Margin="0,0,3,0"/>
           <Button x:Name="JavaMods" Classes="TextButton" Content="Java" Click="FilterJava" Margin="0,0,3,0"/>
           <Button x:Name="LuaMods" Classes="TextButton" Content="Lua" Click="FilterLua" Margin="0,0,3,0"/>
-          <Button x:Name="ReviewMods" Classes="TextButton" Click="FilterReview" Content="Needs review"/>
           <Button Content="Enable all" Click="EnableShown" ToolTip.Tip="Enable every mod in this list" Margin="9,0,6,0"/>
           <Button Content="Disable all" Click="DisableShown" ToolTip.Tip="Disable every mod in this list"/>
         </StackPanel>
@@ -152,19 +151,20 @@
         </StackPanel>
       </Grid>
 
-      <Grid Grid.Row="3">
+      <WrapPanel x:Name="ProblemStrip" Grid.Row="3" Margin="0,-2,0,10" IsVisible="False"/>
+
+      <Grid x:Name="Panes" Grid.Row="4">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
         <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="12" Padding="9,5" Margin="0,0,13,0">
           <DockPanel>
             <Border Background="{StaticResource Surface}" DockPanel.Dock="Top" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="8,7,7,9">
               <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="176"/></Grid.ColumnDefinitions>
                 <DockPanel Margin="0,0,8,0">
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
-                    <Button x:Name="LibraryConflictsButton" Classes="TextButton" Padding="7,2" FontSize="12" Click="ShowConflicts" IsVisible="False" ToolTip.Tip="Enabled mods that shouldn't be on together"/>
                     <Button x:Name="RemoveMissingButton" Classes="TextButton" Padding="7,2" FontSize="12" Click="RemoveMissing" IsVisible="False" ToolTip.Tip="Forget mods whose files are gone, in every profile"/>
                     <ComboBox x:Name="SortBox" SelectionChanged="ChangeSort" FontSize="12" Padding="8,2" MinHeight="0" AutomationProperties.Name="Sort mods" ToolTip.Tip="Sort the list">
-                      <ComboBoxItem Content="Enabled first"/>
+                      <ComboBoxItem Content="Grouped"/>
                       <ComboBoxItem Content="Name A to Z"/>
                       <ComboBoxItem Content="Name Z to A"/>
                       <ComboBoxItem Content="Newest first"/>
@@ -176,14 +176,24 @@
                   <TextBlock Text="Mod" Classes="Quiet" VerticalAlignment="Center"/>
                 </DockPanel>
                 <TextBlock Grid.Column="1" Text="Type" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet"/>
-                <TextBlock Grid.Column="2" Text="Status" Classes="Quiet"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                  <TextBlock Text="Status" Classes="Quiet" VerticalAlignment="Center"/>
+                  <Button x:Name="LegendButton" Classes="TextButton" Padding="5,1" Margin="4,-3,0,-3" ToolTip.Tip="What the statuses mean" AutomationProperties.Name="What the statuses mean">
+                    <TextBlock Text="&#xE946;" Classes="IconText" FontSize="12"/>
+                  </Button>
+                </StackPanel>
               </Grid>
             </Border>
             <Grid>
               <ListBox x:Name="Mods" SelectionChanged="ChangeMod" AutomationProperties.Name="Mods" Padding="0,3,0,0">
-                <ListBox.ItemTemplate><DataTemplate>
+                <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="IsEnabled" Value="{Binding IsMod}"/></Style></ListBox.Styles>
+                <ListBox.ItemTemplate><app:RowTemplates>
+                  <app:RowTemplates.Group><DataTemplate>
+                    <TextBlock Text="{Binding Text}" Classes="Quiet" FontSize="11" FontWeight="Bold" Margin="2,9,0,0"/>
+                  </DataTemplate></app:RowTemplates.Group>
+                  <app:RowTemplates.Mod><DataTemplate>
                   <Grid MinHeight="49">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="176"/></Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" IsVisible="{Binding Movable}" Margin="0,0,10,0">
                       <TextBlock Text="&#xE76F;" Classes="IconText" FontSize="13" Foreground="{StaticResource Muted}"/>
                       <TextBlock Text="{Binding Position}" Classes="Quiet" Width="31" TextAlignment="Right" VerticalAlignment="Center"/>
@@ -200,14 +210,15 @@
                       </StackPanel>
                     </Grid>
                     <TextBlock Grid.Column="2" Text="{Binding Type}" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet" VerticalAlignment="Center"/>
-                    <Border Grid.Column="3" Background="{Binding StatusBackground}" CornerRadius="9" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Border Grid.Column="3" Background="{Binding StatusBackground}" ToolTip.Tip="{Binding StatusTip}" CornerRadius="9" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
                       <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE7BA;" IsVisible="{Binding Incomplete}" Foreground="{Binding StatusBrush}" Classes="IconText" FontSize="11" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding StatusGlyph}" Foreground="{Binding StatusBrush}" Classes="IconText" FontSize="12" Margin="0,0,5,0"/>
                         <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
                       </StackPanel>
                     </Border>
                   </Grid>
-                </DataTemplate></ListBox.ItemTemplate>
+                  </DataTemplate></app:RowTemplates.Mod>
+                </app:RowTemplates></ListBox.ItemTemplate>
               </ListBox>
               <Border x:Name="DropLine" Height="3" CornerRadius="1.5" Background="{StaticResource Accent}" VerticalAlignment="Top" IsHitTestVisible="False" IsVisible="False"/>
               <TextBlock x:Name="EmptyLibrary" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="Quiet"/>
@@ -218,29 +229,35 @@
         <Border Grid.Column="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="12" Padding="16,14">
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-              <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
-                <Border x:Name="DetailsIcon" Width="34" Height="34" CornerRadius="8" Background="{StaticResource BlueSurface}">
+              <DockPanel>
+                <Border x:Name="DetailsIcon" DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="8" VerticalAlignment="Top" Margin="0,1,10,0" Background="{StaticResource BlueSurface}">
                   <TextBlock x:Name="DetailsGlyph" Text="&#xE946;" Foreground="{StaticResource Blue}" Classes="IconText" HorizontalAlignment="Center"/>
                 </Border>
-                <TextBlock Text="Mod details" Classes="Quiet" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0"/>
-              </StackPanel>
-              <TextBlock x:Name="DetailsTitle" FontSize="22" FontWeight="Bold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="DetailsTitle" FontSize="20" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              </DockPanel>
               <TextBlock x:Name="DetailsBody" Classes="Quiet" Margin="0,5,0,0" TextWrapping="Wrap"/>
-              <Border x:Name="MissingCard" Background="{StaticResource AttentionSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
+              <Border x:Name="MissingCard" Background="{StaticResource StatusMissingDepSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
                 <StackPanel>
                   <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
-                    <TextBlock Text="&#xE7BA;" Foreground="{StaticResource Attention}" Classes="IconText" FontSize="12" Margin="0,0,6,0"/>
-                    <TextBlock Text="Missing dependency" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold"/>
+                    <TextBlock Text="&#xEA86;" Foreground="{StaticResource StatusMissingDep}" Classes="IconText" FontSize="12" Margin="0,0,6,0"/>
+                    <TextBlock Text="Missing dependency" Foreground="{StaticResource StatusMissingDep}" FontSize="12" FontWeight="Bold"/>
                   </StackPanel>
                   <TextBlock x:Name="MissingText" TextWrapping="Wrap" FontSize="12"/>
                 </StackPanel>
               </Border>
               <Border x:Name="NoteCard" Background="{StaticResource AttentionSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0" IsVisible="False">
                 <StackPanel>
-                  <TextBlock x:Name="NoteTitle" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                    <TextBlock x:Name="NoteGlyph" Foreground="{Binding #NoteTitle.Foreground}" Classes="IconText" FontSize="12" Margin="0,0,6,0"/>
+                    <TextBlock x:Name="NoteTitle" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold" TextWrapping="Wrap"/>
+                  </StackPanel>
                   <TextBlock x:Name="NoteText" TextWrapping="Wrap" FontSize="12"/>
                 </StackPanel>
               </Border>
+              <Button x:Name="RetryButton" Content="Virus scan again" Click="ScanAgain" Classes="Primary" Margin="0,13,0,0"/>
+              <Button x:Name="FixButton" Click="FixProblem" Classes="Primary" Margin="0,13,0,0"/>
+              <Button x:Name="DependencyButton" Content="Find in Workshop" Click="ResolveDependencies" Margin="0,13,0,0"/>
+              <Button x:Name="ToggleButton" Content="Enable" Click="ToggleMod" Margin="0,13,0,0"/>
               <Border x:Name="ReviewCard" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
                 <StackPanel>
                   <TextBlock x:Name="ReviewTitle" Text="What this mod can do" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
@@ -251,23 +268,28 @@
                 <Button x:Name="ApproveButton" Content="Allow" AutomationProperties.Name="Allow this version" Classes="Choice" Click="ApproveVersion" Margin="0,0,6,0"/>
                 <Button x:Name="DenyButton" Content="Don't load" AutomationProperties.Name="Don't load this version" Classes="Choice" Click="DenyVersion"/>
               </WrapPanel>
-              <Button x:Name="RetryButton" Content="Virus scan again" Click="ScanAgain" Classes="Primary" Margin="0,10,0,0"/>
-              <Button x:Name="ReportButton" Content="Show full scan report" Click="ShowReport" Margin="0,5,0,0"/>
               <Button x:Name="BypassButton" Content="Allow without antivirus" Click="AllowUnscanned" Classes="TextButton"
-                      Foreground="{StaticResource Attention}" Margin="0,6,0,0"/>
-              <Button x:Name="ToggleButton" Content="Enable" Click="ToggleMod" Margin="0,9,0,0"/>
-              <Button x:Name="DependencyButton" Content="Resolve dependencies" Click="ResolveDependencies" Margin="0,5,0,0"/>
-              <Button x:Name="RollbackButton" Content="Use previous allowed version" Click="Rollback" Margin="0,5,0,0"/>
-              <Button x:Name="LatestButton" Content="Follow updates" Click="FollowUpdates" Margin="0,5,0,0"/>
-              <Button x:Name="WorkshopButton" Content="Open in Workshop" Classes="TextButton" Click="OpenSelectedWorkshop" Margin="0,5,0,0"/>
-              <Button x:Name="FolderButton" Content="Open folder" Classes="TextButton" Click="OpenSelectedFolder" Margin="0,5,0,0"/>
-              <Button x:Name="RemoveButton" Content="Remove from library" Classes="TextButton" Click="RemoveSelected" Margin="0,5,0,0" ToolTip.Tip="Takes it out of every profile. Its files stay where they are."/>
+                      Foreground="{StaticResource StatusUnscanned}" Margin="0,6,0,0"/>
+              <Button x:Name="MoreButton" Classes="TextButton" Margin="0,6,0,0" AutomationProperties.Name="More actions">
+                <StackPanel Orientation="Horizontal"><TextBlock Text="More" Margin="0,0,6,0"/><TextBlock Text="&#xE712;" Classes="IconText" FontSize="12"/></StackPanel>
+                <Button.Flyout>
+                  <MenuFlyout Placement="TopEdgeAlignedLeft">
+                    <MenuItem x:Name="ReportItem" Header="Show full scan report" Click="ShowReport"/>
+                    <MenuItem x:Name="ResolveItem" Header="Resolve dependencies" Click="ResolveDependencies"/>
+                    <MenuItem x:Name="RollbackItem" Header="Use previous allowed version" Click="Rollback"/>
+                    <MenuItem x:Name="LatestItem" Header="Follow updates" Click="FollowUpdates"/>
+                    <MenuItem x:Name="WorkshopItem" Header="Open in Workshop" Click="OpenSelectedWorkshop"/>
+                    <MenuItem x:Name="FolderItem" Header="Open folder" Click="OpenSelectedFolder"/>
+                    <MenuItem x:Name="RemoveItem" Header="Remove from library" Click="RemoveSelected" ToolTip.Tip="Takes it out of every profile. Its files stay where they are."/>
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
             </StackPanel>
           </ScrollViewer>
         </Border>
       </Grid>
 
-      <Grid Grid.Row="4" Margin="1,8,0,0" MinHeight="26">
+      <Grid Grid.Row="5" Margin="1,8,0,0" MinHeight="26">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="Status" Classes="Quiet" FontSize="12" VerticalAlignment="Center"/>
         <ProgressBar Grid.Column="1" x:Name="Busy" Height="4" VerticalAlignment="Center" Foreground="{StaticResource Accent}" IsIndeterminate="True" IsVisible="False"/>

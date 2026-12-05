@@ -20,6 +20,37 @@
     <SolidColorBrush x:Key="LavenderSurface" Color="#302B45"/>
     <SolidColorBrush x:Key="Blue" Color="#9BD5F8"/>
     <SolidColorBrush x:Key="BlueSurface" Color="#223647"/>
+    <!-- Each status badge has its own colour, see StatusLook.cs -->
+    <SolidColorBrush x:Key="StatusScanBlocked" Color="#FF5252"/>
+    <SolidColorBrush x:Key="StatusScanBlockedSurface" Color="#3B1C1C"/>
+    <SolidColorBrush x:Key="StatusSourceMissing" Color="#F584DF"/>
+    <SolidColorBrush x:Key="StatusSourceMissingSurface" Color="#3B1C35"/>
+    <SolidColorBrush x:Key="StatusWontLoad" Color="#FC9CBC"/>
+    <SolidColorBrush x:Key="StatusWontLoadSurface" Color="#3B1C26"/>
+    <SolidColorBrush x:Key="StatusWrongBuild" Color="#FFA070"/>
+    <SolidColorBrush x:Key="StatusWrongBuildSurface" Color="#3B261C"/>
+    <SolidColorBrush x:Key="StatusHadErrors" Color="#FFA229"/>
+    <SolidColorBrush x:Key="StatusHadErrorsSurface" Color="#3B2D1C"/>
+    <SolidColorBrush x:Key="StatusConflict" Color="#FFDC85"/>
+    <SolidColorBrush x:Key="StatusConflictSurface" Color="#3B321C"/>
+    <SolidColorBrush x:Key="StatusMissingDep" Color="#F0E54C"/>
+    <SolidColorBrush x:Key="StatusMissingDepSurface" Color="#3B391C"/>
+    <SolidColorBrush x:Key="StatusNeededBy" Color="#74E0FB"/>
+    <SolidColorBrush x:Key="StatusNeededBySurface" Color="#1C353B"/>
+    <SolidColorBrush x:Key="StatusNeedsDecision" Color="#8D8DFC"/>
+    <SolidColorBrush x:Key="StatusNeedsDecisionSurface" Color="#1C1C3B"/>
+    <SolidColorBrush x:Key="StatusScanPending" Color="#9CC4FC"/>
+    <SolidColorBrush x:Key="StatusScanPendingSurface" Color="#1C293B"/>
+    <SolidColorBrush x:Key="StatusUnscanned" Color="#C69EFA"/>
+    <SolidColorBrush x:Key="StatusUnscannedSurface" Color="#291C3B"/>
+    <SolidColorBrush x:Key="StatusPinned" Color="#55E7D3"/>
+    <SolidColorBrush x:Key="StatusPinnedSurface" Color="#1C3B37"/>
+    <SolidColorBrush x:Key="StatusEnabled" Color="#D2FA80"/>
+    <SolidColorBrush x:Key="StatusEnabledSurface" Color="#313B1C"/>
+    <SolidColorBrush x:Key="StatusAllowed" Color="#7DE8A1"/>
+    <SolidColorBrush x:Key="StatusAllowedSurface" Color="#1C3B26"/>
+    <SolidColorBrush x:Key="StatusDetected" Color="#A2AFC0"/>
+    <SolidColorBrush x:Key="StatusDetectedSurface" Color="#1B2634"/>
     <ControlTemplate x:Key="SlimScrollBar" TargetType="ScrollBar">
       <Border Background="Transparent">
         <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
@@ -220,6 +251,26 @@
     <Style Selector="ListBoxItem:pointerover /template/ Border#Row"><Setter Property="Background" Value="{StaticResource Raised}"/></Style>
     <Style Selector="ListBoxItem:selected /template/ Border#Row"><Setter Property="Background" Value="{StaticResource Selected}"/></Style>
     <Style Selector="ListBoxItem:focus-visible /template/ Border#Row"><Setter Property="BorderBrush" Value="#65768A"/></Style>
+
+    <!-- Popups in the window's own colours rather than the theme's grey -->
+    <Style Selector="FlyoutPresenter, MenuFlyoutPresenter">
+      <Setter Property="Background" Value="{StaticResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Edge}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="10"/>
+    </Style>
+    <Style Selector="MenuFlyoutPresenter"><Setter Property="Padding" Value="4"/></Style>
+    <Style Selector="MenuItem">
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="MenuItem:pointerover /template/ Border#root, MenuItem:selected /template/ Border#root, MenuItem:focus /template/ Border#root">
+      <Setter Property="Background" Value="{StaticResource Selected}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+    <Style Selector="MenuItem:disabled"><Setter Property="Opacity" Value="0.45"/></Style>
 
     <!-- The theme sets these by direction too, so this has to -->
     <Style Selector="ScrollBar:vertical"><Setter Property="Template" Value="{StaticResource SlimScrollBar}"/><Setter Property="Width" Value="10"/><Setter Property="MinWidth" Value="10"/></Style>

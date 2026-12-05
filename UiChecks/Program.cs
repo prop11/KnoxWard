@@ -1,11 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using PzMods;
 using PzMods.Desktop;
@@ -103,7 +106,7 @@ try
     Conflict[] sample = [
         new(ConflictKind.Files, "fixture-patch", "fixture-map", ["media/maps/knox/0_0.lotheader", "media/textures/road.png"], "Boots patch replaces 2 files of Knox County map pack. No clear patch here, so your order stays and Boots patch wins. Drag to change it.", true, false),
         new(ConflictKind.Incompatible, "fixture-view", "fixture-limbs", ["item Base.Pistol"], "Project Real Limbs and Viewpoint come from the same Workshop item and change the same things, so they may be two versions of one mod. If its Workshop page says to pick one, keep only that one on.", false, false),
-        new(ConflictKind.Lua, "fixture-limbs", "fixture-buddy", ["ISHotbar.refresh"], "Both change ISHotbar.refresh in Lua, and the later one wins. Project Real Limbs builds on ISHotbar.refresh instead of replacing it, so it goes after ZombieBuddy to keep both.", true, true)];
+        new(ConflictKind.Lua, "fixture-limbs", "fixture-buddy", ["ISHotbar.refresh"], "Project Real Limbs and ZombieBuddy both change ISHotbar.refresh in Lua, and the one that loads later wins. Project Real Limbs builds on ISHotbar.refresh instead of replacing it, so it goes after ZombieBuddy to keep both.", true, true)];
     Save(new ErrorsWindow(window, profile, [new("fixture-limbs", "Project Real Limbs", 34, "java.lang.RuntimeException: attempted index: limb of non-table: null"),
         new("fixture-map", "Knox County map pack", 2, "Object tried to call nil in LoadGridsquare")]), "errors");
     var buddy = library.State.Entries["fixture-buddy"].Mod;
@@ -114,6 +117,15 @@ try
     Save(conflictsView, "conflicts");
     Require(conflictsView.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Needs a look  (1)")
         && conflictsView.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Load order can't fix these  (1)"), "Conflicts are not grouped.");
+    var looks = StatusLook.Kinds.Select(StatusLook.Of).ToArray();
+    Require(looks.Select(look => ((ISolidColorBrush)window.Paint(look.Brush)).Color).Distinct().Count() == looks.Length
+        && looks.Select(look => ((ISolidColorBrush)window.Paint(look.Brush + "Surface")).Color).Distinct().Count() == looks.Length
+        && looks.Select(look => look.Glyph).Distinct().Count() == looks.Length && looks.Select(look => look.Rank).Distinct().Count() == looks.Length,
+        "Two statuses share a colour, an icon or a place in the sort.");
+    var icons = new Avalonia.Media.Typeface(new FontFamily("avares://KnoxWard/Assets#KnoxWard Icons")).GlyphTypeface;
+    Require(looks.All(look => icons.CharacterToGlyphMap.ContainsGlyph(look.Glyph[0])), "A status icon is missing from the Linux icon font.");
+    Require(window.LegendButton.Flyout is Flyout { Content: Control legend } && legend.GetLogicalDescendants().OfType<TextBlock>().Count(text => looks.Any(look => look.Tip == text.Text)) == looks.Length,
+        "The status legend doesn't explain every status.");
     Console.WriteLine("PASS window, filters, selection, enable all, missing dependencies, pause and dialogs");
 
     void Click(string name)
@@ -209,8 +221,20 @@ try
         library.Decide(limbs, limbs.Current!, approve: false);
         limbs.Revisions[limbs.Latest!] = limbs.Current! with { Decision = VersionDecision.Pending };
         Click("Library");
-        window.ReviewMods.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(Shown().SequenceEqual(["fixture-limbs", "fixture-patch"]), "Needs review did not filter the library.");
+        Require(window.Mods.Items.OfType<GroupHeader>().Select(header => header.Title).SequenceEqual(["Needs attention", "Off"])
+            && window.Mods.Items.OfType<object>().Skip(1).Take(2).OfType<MainWindow.ModRow>().All(row => row.NeedsAttention),
+            "The library isn't grouped with the mods that need a look first.");
+        Save(window, "grouped-" + size);
+        Click("1 needs a decision");
+        Require(Shown().SequenceEqual(["fixture-limbs"]) && !window.Mods.Items.OfType<GroupHeader>().Any(), "A summary chip did not show only its mods.");
+        Click("1 missing a dependency");
+        Require(Shown().SequenceEqual(["fixture-patch"]), "Another summary chip did not switch the list.");
+        Select("fixture-patch");
+        Require(window.DependencyButton.IsEffectivelyVisible && window.DependencyButton.Classes.Contains("Primary") && !window.FixButton.IsVisible,
+            "A mod missing a dependency doesn't lead with finding it.");
+        Save(window, "chip-" + size);
+        Click("1 missing a dependency");
+        Require(Shown().Length == 6, "Pressing a chip again did not show every mod.");
         Click("Java");
         Require(Shown().Length == 4, "The Java filter included a non-Java mod.");
         Click("Lua");
@@ -265,7 +289,26 @@ try
             && window.DetailsBody.Text!.Contains("Project Real Limbs needs it", StringComparison.Ordinal),
             "A mod that is off but will load for another mod looks off.");
         Save(window, "needed-by-" + size);
+        // Conflicts are only ever between mods that are on. Refresh first so the next one keeps the conflict set here.
+        profile.Enabled["fixture-view"] = null;
+        Click("Library");
+        window.clashes = [new(ConflictKind.Incompatible, "fixture-view", "fixture-limbs", [], "Project Real Limbs says it doesn't work with Viewpoint. Load order can't fix that: turn one of them off.", false, false)];
+        Click("Library");
+        Select("fixture-view");
+        Dispatcher.UIThread.RunJobs();
+        var viewRow = window.Mods.Items.OfType<MainWindow.ModRow>().Single(row => row.Entry.Mod.Key == "fixture-view");
+        Require(viewRow.Status == "Conflicts with 1 mod" && viewRow.StatusTip.Contains("Project Real Limbs", StringComparison.Ordinal)
+            && window.NoteTitle.Text == "Conflicts with Project Real Limbs" && window.NoteText.Text!.Contains("Viewpoint", StringComparison.Ordinal),
+            "A conflict doesn't say which mod it is with.");
+        Require(window.FixButton.IsEffectivelyVisible && Equals(window.FixButton.Content, "Sort out conflicts")
+            && window.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(button) == "2 conflicting"),
+            "A conflicting mod has no way to sort it out, or the summary doesn't count it.");
+        Save(window, "conflict-" + size);
+        SavePopup(window.MoreButton.Flyout!, window.MoreButton, window.FolderItem, "more-" + size);
+        SavePopup(window.LegendButton.Flyout!, window.LegendButton, (Control)((Flyout)window.LegendButton.Flyout!).Content!, "legend-" + size);
+        window.clashes = [];
         profile.Enabled.Remove("fixture-limbs");
+        profile.Enabled.Remove("fixture-view");
         Click("Pause or resume virus scans");
         Require(library.State.ScansPaused && window.PauseLabel.Text == "Resume virus scans", "Pause did not stop the queue.");
         Click("Pause or resume virus scans");
@@ -282,6 +325,19 @@ void Save(Window view, string name, bool show = true)
     var frame = view.CaptureRenderedFrame() ?? throw new InvalidOperationException($"{name} was not drawn.");
     if (pictures is not null)
         frame.Save(Path.Combine(pictures, name + ".png"), new PngBitmapEncoderOptions());
+}
+
+// Popups are their own top level, so they are drawn and saved apart from the window
+void SavePopup(FlyoutBase flyout, Control target, Control inside, string name)
+{
+    flyout.ShowAt(target);
+    Dispatcher.UIThread.RunJobs();
+    var frame = TopLevel.GetTopLevel(inside)?.CaptureRenderedFrame();
+    Require(frame is not null, $"{name} did not open.");
+    if (pictures is not null)
+        frame!.Save(Path.Combine(pictures, name + ".png"), new PngBitmapEncoderOptions());
+    flyout.Hide();
+    Dispatcher.UIThread.RunJobs();
 }
 
 static void Require(bool value, string detail)

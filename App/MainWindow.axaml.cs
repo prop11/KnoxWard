@@ -35,6 +35,8 @@ public partial class MainWindow : Window
     private Dictionary<string, List<string>> neededBy = [];
     private bool importing;
     private LibraryFilter filter;
+    // The status the summary strip is showing, when filter is Problem
+    private string? problem;
     private bool working;
     private bool closing;
     private CancellationTokenSource? activeScan;
@@ -55,8 +57,9 @@ public partial class MainWindow : Window
         SizeChanged += (_, args) =>
         {
             TypeColumnWidth = args.NewSize.Width < 1164 ? 0 : 111;
+            Panes.ColumnDefinitions[1].Width = new GridLength(args.NewSize.Width < 1164 ? 270 : 290);
             // A short window needs the room for the mods
-            var low = args.NewSize.Height < 640;
+            var low = args.NewSize.Height < 700;
             Banner.Height = low ? 94 : 154;
             BannerTop.IsVisible = !low;
             Classes.Set("Low", low);
@@ -89,6 +92,7 @@ public partial class MainWindow : Window
             }
         };
         SetUpOrdering();
+        LegendButton.Flyout = new Flyout { Content = Legend(), Placement = PlacementMode.BottomEdgeAlignedRight };
         RefreshProfiles(library.State.SelectedProfile);
         Loaded += async (_, _) =>
         {
@@ -159,6 +163,8 @@ public partial class MainWindow : Window
     private string SearchText => Search.Text?.Trim() ?? "";
     internal IBrush Paint(string name) => (IBrush)this.FindResource(name)!;
 
+    internal string ModName(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? key;
+
     internal void RefreshProfiles(string? select)
     {
         SeveralProfiles = library.State.Profiles.Count > 1;
@@ -199,16 +205,12 @@ public partial class MainWindow : Window
     private void FilterAll(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.All);
     private void FilterJava(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Java);
     private void FilterLua(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Lua);
-    private void FilterReview(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Review);
 
-    private void ApplyFilter(LibraryFilter next)
+    private void ApplyFilter(LibraryFilter next, string? kind = null)
     {
-        filter = next;
+        (filter, problem) = (next, kind);
         Refresh();
     }
-
-    private bool NeedsReview(LibraryEntry entry) => entry.Current?.Decision == VersionDecision.Pending || entry.Issue is not null
-        || missing.ContainsKey(entry.Mod.Key);
 
     private async void TogglePause(object sender, RoutedEventArgs e)
     {
@@ -252,18 +254,21 @@ public partial class MainWindow : Window
         Placeholder.IsVisible = search.Length == 0;
         var order = ordering ? LoadOrder.Current(library, Profile) : [];
         UpdateClashes();
+        var problems = RenderProblems();
+        if (filter == LibraryFilter.Problem && !problems.Contains(problem!))
+            (filter, problem) = (LibraryFilter.All, null);
         IEnumerable<ModRow> view = (ordering ? (IEnumerable<LibraryEntry>)order : library.State.Entries.Values).Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
             .Where(entry => importing || ordering || filter switch
             {
                 LibraryFilter.Java => entry.Mod.Kind != ModKind.Game,
                 LibraryFilter.Lua => entry.Mod.Kind == ModKind.Game,
-                LibraryFilter.Review => NeedsReview(entry),
                 _ => true
             })
             .Where(entry => search.Length == 0 || entry.Mod.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || (entry.Mod.WorkshopId?.Contains(search, StringComparison.Ordinal) ?? false)
                 || entry.Mod.ModId.Contains(search, StringComparison.OrdinalIgnoreCase))
-            .Select(entry => new ModRow(this, entry));
+            .Select(entry => new ModRow(this, entry))
+            .Where(row => importing || ordering || filter != LibraryFilter.Problem || (row.NeedsAttention && row.Kind == problem));
         view = ordering ? view : Sorted(view, Profile.Sort);
         var rows = view.ToArray();
         if (ordering)
@@ -272,7 +277,7 @@ public partial class MainWindow : Window
             foreach (var row in rows)
                 row.Position = places[row.Entry.Mod.Key];
         }
-        Mods.ItemsSource = rows;
+        Mods.ItemsSource = !ordering && !importing && Profile.Sort == ModSort.EnabledFirst && filter != LibraryFilter.Problem ? Grouped(rows) : rows;
         if (keep is not null)
             Mods.SelectedItem = rows.FirstOrDefault(row => row.Entry.Mod.Key == keep);
         ProfileName.Text = Profile.Name;
@@ -299,15 +304,92 @@ public partial class MainWindow : Window
         AllMods.Tag = filter == LibraryFilter.All ? "Active" : null;
         JavaMods.Tag = filter == LibraryFilter.Java ? "Active" : null;
         LuaMods.Tag = filter == LibraryFilter.Lua ? "Active" : null;
-        ReviewMods.Tag = filter == LibraryFilter.Review ? "Active" : null;
-        var needsReview = library.State.Entries.Values.Count(NeedsReview);
-        ReviewMods.Content = needsReview == 0 ? "Needs review" : $"Needs review ({needsReview})";
         EmptyLibrary.IsVisible = rows.Length == 0;
-        EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : importing ? "No mods to import" : ordering ? "Enable some mods first" : "No mods in this view";
+        EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : filter == LibraryFilter.Problem ? "Nothing left to sort out here" : importing ? "No mods to import" : ordering ? "Enable some mods first" : "No mods in this view";
         RenderDetails();
     }
 
     private void ChangeMod(object sender, SelectionChangedEventArgs e) => RenderDetails();
+
+    /// <summary>Mods that need a look first, then the ones that are on, then the rest, each under a heading.</summary>
+    private static object[] Grouped(ModRow[] rows)
+    {
+        var groups = new[]
+        {
+            ("Needs attention", rows.Where(row => row.NeedsAttention).ToArray()),
+            ("On", rows.Where(row => !row.NeedsAttention && row.Enabled).ToArray()),
+            ("Off", rows.Where(row => !row.NeedsAttention && !row.Enabled).ToArray())
+        };
+        return [.. groups.Where(group => group.Item2.Length != 0).SelectMany(group => group.Item2.Prepend<object>(new GroupHeader(group.Item1, group.Item2.Length)))];
+    }
+
+    /// <summary>
+    /// One chip per kind of problem in the whole library, whatever the search or filter, so nothing hides behind
+    /// them. A chip shows only those mods; pressing it again shows everything. Returns the kinds it showed.
+    /// </summary>
+    private HashSet<string> RenderProblems()
+    {
+        var counts = importing || ordering ? [] : library.State.Entries.Values.Select(entry => new ModRow(this, entry)).Where(row => row.NeedsAttention)
+            .GroupBy(row => row.Kind).OrderBy(group => StatusLook.Of(group.Key).Rank).Select(group => (Kind: group.Key, Count: group.Count())).ToArray();
+        ProblemStrip.Children.Clear();
+        foreach (var (kind, count) in counts)
+        {
+            var look = StatusLook.Of(kind);
+            var active = filter == LibraryFilter.Problem && problem == kind;
+            var chip = new Button
+            {
+                Content = new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = look.Glyph, Classes = { "IconText" }, FontSize = 12, Foreground = Paint(look.Brush), Margin = new Thickness(0, 0, 6, 0) },
+                        new TextBlock { Text = StatusLook.Chip(kind, count), Foreground = Paint(look.Brush), FontSize = 12.5, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center }
+                    }
+                },
+                Background = Paint(look.Brush + "Surface"),
+                BorderBrush = active ? Paint(look.Brush) : Paint(look.Brush + "Surface"),
+                Padding = new Thickness(10, 5), Margin = new Thickness(0, 0, 6, 4),
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+            };
+            ToolTip.SetTip(chip, active ? "Show every mod again" : $"Show only these. {look.Tip}");
+            Avalonia.Automation.AutomationProperties.SetName(chip, StatusLook.Chip(kind, count));
+            chip.Click += (_, _) => ApplyFilter(active ? LibraryFilter.All : LibraryFilter.Problem, active ? null : kind);
+            ProblemStrip.Children.Add(chip);
+        }
+        ProblemStrip.IsVisible = counts.Length != 0;
+        return [.. counts.Select(item => item.Kind)];
+    }
+
+    /// <summary>Every status with its badge and what it means, for the button next to the Status heading.</summary>
+    private Control Legend()
+    {
+        var list = new StackPanel { Spacing = 7, Margin = new Thickness(4), MaxWidth = 430 };
+        list.Children.Add(new TextBlock { Text = "What the statuses mean", FontWeight = FontWeight.Bold, Margin = new Thickness(0, 0, 0, 3) });
+        foreach (var kind in StatusLook.Kinds.OrderBy(kind => StatusLook.Of(kind).Rank))
+        {
+            var look = StatusLook.Of(kind);
+            var badge = new Border
+            {
+                Background = Paint(look.Brush + "Surface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 3), Width = 176, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Child = new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = look.Glyph, Classes = { "IconText" }, FontSize = 12, Foreground = Paint(look.Brush), Margin = new Thickness(0, 0, 5, 0) },
+                        new TextBlock { Text = StatusLook.Label(kind), Foreground = Paint(look.Brush), FontWeight = FontWeight.SemiBold, FontSize = 11.5, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center }
+                    }
+                }
+            };
+            var line = new DockPanel();
+            DockPanel.SetDock(badge, Dock.Left);
+            line.Children.Add(badge);
+            line.Children.Add(new TextBlock { Text = look.Tip, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+            list.Children.Add(line);
+        }
+        return list;
+    }
 
     private void RenderDetails()
     {
@@ -317,19 +399,26 @@ public partial class MainWindow : Window
         var enabled = entry is not null && Profile.Enabled.ContainsKey(entry.Mod.Key);
         var revision = entry?.Current;
         var currentScan = revision is not null && revision.Scanner == library.ScannerName;
+        var kind = entry is null ? null : new ModRow(this, entry).Kind;
         ToggleButton.IsVisible = entry is not null && !importing;
         ToggleButton.Content = enabled ? "Disable in profile" : "Enable in profile";
         var needs = entry is null ? null : missing.GetValueOrDefault(entry.Mod.Key);
         ToggleButton.IsEnabled = enabled || needs is null;
+        // The button that deals with the mod's problem stands out, the rest stay plain
+        ToggleButton.Classes.Set("Primary", kind == "Needed by" || (enabled && kind is "Had errors" or "Wrong game build"));
         MissingCard.IsVisible = needs is not null;
         MissingText.Text = needs is null ? "" : $"Install {string.Join(" and ", needs)} to use this mod, then press Find new mods.";
-        DependencyButton.IsVisible = entry?.Mod.Requires.Length > 0;
-        DependencyButton.Content = needs is null ? "Resolve dependencies" : "Find in Workshop";
+        DependencyButton.IsVisible = needs is not null;
+        DependencyButton.Classes.Set("Primary", needs is not null);
+        ResolveItem.IsVisible = needs is null && entry?.Mod.Requires.Length > 0;
+        FixButton.IsVisible = entry is not null && !importing && kind is "Conflict" or "Source missing";
+        FixButton.Content = kind == "Conflict" ? "Sort out conflicts" : "Remove from library";
+        FixButton.IsEnabled = !working;
         var allowed = revision?.Decision == VersionDecision.Approved;
         var refused = revision?.Decision == VersionDecision.Denied;
         var issue = entry?.Issue;
         ReviewActions.IsVisible = revision is not null && issue is null;
-        RetryButton.IsVisible = ReportButton.IsVisible = issue is not null;
+        RetryButton.IsVisible = ReportItem.IsVisible = issue is not null;
         RetryButton.IsEnabled = !working;
         ReviewTitle.Text = issue is null ? "What this mod can do" : "Why it's blocked";
         ReviewTitle.Foreground = Paint(issue is null ? "Ink" : "Danger");
@@ -341,12 +430,13 @@ public partial class MainWindow : Window
         DenyButton.Content = refused ? "Won't load" : "Don't load";
         BypassButton.IsVisible = entry is { Missing: false } && !library.SkipsScan(entry) && (entry.Issue is not null || (!currentScan && revision?.AntivirusSkipped != true));
         BypassButton.IsEnabled = !working;
-        RollbackButton.IsVisible = entry is not null && PreviousApproved(entry) is not null;
-        LatestButton.IsVisible = entry is not null && Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not null;
-        WorkshopButton.IsVisible = entry?.Mod.WorkshopId is not null;
-        FolderButton.IsVisible = entry is { Missing: false };
-        RemoveButton.IsVisible = entry is not null && !importing && !ordering;
-        RemoveButton.IsEnabled = !working;
+        RollbackItem.IsVisible = entry is not null && PreviousApproved(entry) is not null;
+        LatestItem.IsVisible = entry is not null && Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not null;
+        WorkshopItem.IsVisible = entry?.Mod.WorkshopId is not null;
+        FolderItem.IsVisible = entry is { Missing: false };
+        RemoveItem.IsVisible = entry is not null && !importing && !ordering && kind != "Source missing";
+        RemoveItem.IsEnabled = !working;
+        MoreButton.IsVisible = new[] { ReportItem, ResolveItem, RollbackItem, LatestItem, WorkshopItem, FolderItem, RemoveItem }.Any(item => item.IsVisible);
         if (entry is null)
         {
             DetailsTitle.Text = "No mod selected";
@@ -838,6 +928,16 @@ public partial class MainWindow : Window
             OpenUri(Directory.Exists(entry.Mod.Source) ? entry.Mod.Source : Path.GetDirectoryName(entry.Mod.Source)!);
     }
 
+    private void FixProblem(object sender, RoutedEventArgs e)
+    {
+        if (Current is not { } entry)
+            return;
+        if (new ModRow(this, entry).Kind == "Conflict")
+            ShowConflicts(sender, e);
+        else
+            RemoveSelected(sender, e);
+    }
+
     private async void RemoveSelected(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry)
@@ -887,7 +987,7 @@ public partial class MainWindow : Window
             ModSort.Newest => rows.OrderByDescending(row => row.Entry.Added ?? DateTimeOffset.MinValue).ThenBy(row => row.Name, byName),
             ModSort.Oldest => rows.OrderBy(row => row.Entry.Added ?? DateTimeOffset.MaxValue).ThenBy(row => row.Name, byName),
             ModSort.Type => rows.OrderBy(row => row.Type, byName).ThenBy(row => row.Name, byName),
-            ModSort.Status => rows.OrderBy(row => row.Status, byName).ThenBy(row => row.Name, byName),
+            ModSort.Status => rows.OrderBy(row => row.StatusRank).ThenBy(row => row.Name, byName),
             _ => rows.OrderByDescending(row => row.Enabled).ThenBy(row => row.Name, byName)
         };
     }
@@ -1319,7 +1419,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private enum LibraryFilter { All, Java, Lua, Review }
+    private enum LibraryFilter { All, Java, Lua, Problem }
 
     internal sealed class ModRow(MainWindow window, LibraryEntry entry)
     {
@@ -1336,11 +1436,16 @@ public partial class MainWindow : Window
         public IBrush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
         public IBrush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });
         public bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
-        public string Status => GameBuild.Problem(Entry.Mod, window.library.State.GameBuild) is not null ? "Wrong game build"
+        /// <summary>The other mods this one has a conflict with that the list should flag, the same ones the badge counts.</summary>
+        public string[] Rivals => [.. window.clashes
+            .Where(conflict => !conflict.Decided && (window.ordering || !conflict.Fixable) && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key))
+            .Select(conflict => conflict.Winner == Entry.Mod.Key ? conflict.Loser : conflict.Winner).Distinct()];
+        public bool IsMod => true;
+        internal string Kind => GameBuild.Problem(Entry.Mod, window.library.State.GameBuild) is not null ? "Wrong game build"
             : window.Profile.Enabled.ContainsKey(Entry.Mod.Key) && window.Profile.Errors.Any(error => error.Key == Entry.Mod.Key) && !window.ordering ? "Had errors"
-            : window.clashes.Any(conflict => !conflict.Decided && (window.ordering || !conflict.Fixable) && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
+            : Rivals.Length != 0 ? "Conflict"
             : Incomplete ? "Missing dependency"
-            : !Enabled && window.neededBy.GetValueOrDefault(Entry.Mod.Key) is { } by ? $"Needed by {by.Count} {(by.Count == 1 ? "mod" : "mods")}"
+            : !Enabled && window.neededBy.ContainsKey(Entry.Mod.Key) ? "Needed by"
             : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"
@@ -1353,22 +1458,30 @@ public partial class MainWindow : Window
                 VersionDecision.Approved => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Allowed",
                 _ => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Virus scan pending" : "Detected"
             };
-        public IBrush StatusBrush => Resource(Status switch
+        private StatusLook Look => StatusLook.Of(Kind);
+        public string Status => Kind switch
         {
-            "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "Danger",
-            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "Attention",
-            "Enabled" or "Allowed" or "Pinned" => "Positive",
-            { } text when text.StartsWith("Needed by", StringComparison.Ordinal) => "Attention",
-            _ => "Muted"
-        });
-        public IBrush StatusBackground => Resource(Status switch
+            "Conflict" => $"Conflicts with {Count(Rivals.Length)}",
+            "Needed by" => $"Needed by {Count(window.neededBy[Entry.Mod.Key].Count)}",
+            var kind => kind
+        };
+        public string StatusTip => Kind switch
         {
-            "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "DangerSurface",
-            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "AttentionSurface",
-            "Enabled" or "Allowed" or "Pinned" => "PositiveSurface",
-            { } text when text.StartsWith("Needed by", StringComparison.Ordinal) => "AttentionSurface",
-            _ => "Raised"
-        });
+            "Conflict" => $"Conflicts with {string.Join(", ", Rivals.Select(window.ModName))}. Select it to see why.",
+            "Needed by" => $"Off, but {string.Join(", ", window.neededBy[Entry.Mod.Key])} {(window.neededBy[Entry.Mod.Key].Count == 1 ? "needs" : "need")} it.",
+            _ => Look.Tip
+        };
+        public int StatusRank => Look.Rank;
+        /// <summary>
+        /// A problem that matters for this profile: anything wrong with a mod that is on, a mod that will load anyway,
+        /// or something only the player can sort out. What's wrong with a mod that stays off can wait.
+        /// </summary>
+        public bool NeedsAttention => Look.Problem && (Enabled || Kind is "Needed by" or "Needs decision" or "Scan blocked" or "Missing dependency");
+        public string StatusGlyph => Look.Glyph;
+        public IBrush StatusBrush => Resource(Look.Brush);
+        public IBrush StatusBackground => Resource(Look.Brush + "Surface");
+
+        private static string Count(int count) => $"{count} {(count == 1 ? "mod" : "mods")}";
 
         private IBrush Resource(string name) => window.Paint(name);
 

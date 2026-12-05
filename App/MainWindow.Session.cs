@@ -10,27 +10,39 @@ public partial class MainWindow
     private void RenderNotes(LibraryEntry entry)
     {
         var notes = new List<string>();
-        string? title = null;
+        string? title = null, kind = null;
         if (GameBuild.Problem(entry.Mod, library.State.GameBuild) is { } build)
         {
             title ??= "Won't load on your game build";
+            kind ??= "Wrong game build";
             notes.Add(build);
         }
         if (Profile.Errors.FirstOrDefault(error => error.Key == entry.Mod.Key) is { } errors)
         {
             title ??= "Errors in your last session";
+            kind ??= "Had errors";
             notes.Add($"Caused {errors.Count} {(errors.Count == 1 ? "error" : "errors")} last time you played {Profile.Name}: {errors.Sample}");
         }
         var mine = clashes.Where(conflict => !conflict.Decided && (conflict.Winner == entry.Mod.Key || conflict.Loser == entry.Mod.Key)).ToArray();
         if (mine.Length != 0)
         {
-            title ??= "Conflicts";
-            notes.AddRange(mine.Take(3).Select(conflict => conflict.Reason));
+            string Other(Conflict conflict) => ModName(conflict.Winner == entry.Mod.Key ? conflict.Loser : conflict.Winner);
+            var others = mine.Select(Other).Distinct().ToArray();
+            kind ??= "Conflict";
+            title ??= others.Length == 1 ? $"Conflicts with {others[0]}" : $"Conflicts with {others.Length} mods";
+            notes.AddRange(mine.Take(3).Select(conflict => others.Length == 1 ? conflict.Reason : $"With {Other(conflict)}: {conflict.Reason}"));
             if (mine.Length > 3)
                 notes.Add($"And {mine.Length - 3} more: see Conflicts.");
         }
         NoteCard.IsVisible = title is not null;
         NoteTitle.Text = title;
+        if (kind is not null)
+        {
+            var look = StatusLook.Of(kind);
+            NoteCard.Background = Paint(look.Brush + "Surface");
+            NoteTitle.Foreground = Paint(look.Brush);
+            NoteGlyph.Text = look.Glyph;
+        }
         NoteText.Text = string.Join("\n\n", notes);
     }
 
