@@ -1,25 +1,21 @@
-using Microsoft.Win32;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 
-namespace PzMods.Windows;
+namespace PzMods.Desktop;
 
 public partial class MainWindow : Window
 {
-    public static readonly DependencyProperty TypeColumnWidthProperty = DependencyProperty.Register(
-        nameof(TypeColumnWidth), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(111)));
+    public static readonly StyledProperty<double> TypeColumnWidthProperty = AvaloniaProperty.Register<MainWindow, double>(nameof(TypeColumnWidth), 111);
 
-    public GridLength TypeColumnWidth
+    public double TypeColumnWidth
     {
-        get => (GridLength)GetValue(TypeColumnWidthProperty);
+        get => GetValue(TypeColumnWidthProperty);
         private set => SetValue(TypeColumnWidthProperty, value);
     }
 
@@ -43,40 +39,22 @@ public partial class MainWindow : Window
         this.library = library;
         this.fixture = fixture;
         InitializeComponent();
-        SizeChanged += (_, args) => TypeColumnWidth = new GridLength(args.NewSize.Width < 1180 ? 0 : 111);
-        SourceInitialized += (_, _) =>
+        SizeChanged += (_, args) => TypeColumnWidth = args.NewSize.Width < 1164 ? 0 : 111;
+        KeyDown += (_, args) =>
         {
-            var dark = 1;
-            _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
-        };
-        PreviewKeyDown += (_, args) =>
-        {
-            if (args.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+            if (args.Key == Key.F && args.KeyModifiers == KeyModifiers.Control)
             {
                 Search.Focus();
                 Search.SelectAll();
                 args.Handled = true;
             }
         };
-        if (fixture)
-        {
-            SeedFixture();
-            if (Environment.GetEnvironmentVariable("KNOXWARD_UI_COMPACT") == "1")
-            {
-                Width = MinWidth;
-                Height = MinHeight;
-            }
-        }
         RefreshProfiles(library.State.SelectedProfile);
         Loaded += async (_, _) =>
         {
             if (fixture)
-            {
-                ShowImport(this, new RoutedEventArgs());
-                if (Environment.GetEnvironmentVariable("KNOXWARD_UI_CAPTURE") is { Length: > 0 } capture)
-                    _ = Dispatcher.BeginInvoke(() => VerifyFixture(capture), DispatcherPriority.ApplicationIdle);
                 return;
-            }
+            await AskAboutSaves(Profile);
             await ScanLibrary();
         };
         Closing += (_, args) =>
@@ -104,7 +82,7 @@ public partial class MainWindow : Window
             return;
         }
         steamPending = true;
-        if (IsLoaded && !working)
+        if (IsVisible && !working)
             RunSteamRequest();
     }
 
@@ -115,6 +93,9 @@ public partial class MainWindow : Window
         if (Profiles.SelectedItem is not null)
             PlayGame(this, new RoutedEventArgs());
     }
+
+    private string SearchText => Search.Text?.Trim() ?? "";
+    internal IBrush Paint(string name) => (IBrush)this.FindResource(name)!;
 
     private void RefreshProfiles(string? select)
     {
@@ -186,7 +167,7 @@ public partial class MainWindow : Window
     {
         activeScan?.Cancel();
         CancelButton.IsEnabled = false;
-        Status.Text = "Stopping the scan...";
+        Status.Text = "Stopping...";
     }
 
     private void RenderPause()
@@ -199,8 +180,8 @@ public partial class MainWindow : Window
     {
         keep ??= Current?.Mod.Key;
         missing = library.MissingDependencies();
-        var search = Search.Text.Trim();
-        Placeholder.Visibility = search.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var search = SearchText;
+        Placeholder.IsVisible = search.Length == 0;
         var view = library.State.Entries.Values.Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
             .Where(entry => importing || filter switch
             {
@@ -223,12 +204,11 @@ public partial class MainWindow : Window
             : Profile.Internet ? "Strict sandbox  /  outbound Internet allowed" : "Strict sandbox  /  network blocked";
         Heading.Text = importing ? "Import mods" : "Mod library";
         Summary.Text = importing ? $"{view.Length} available  /  {selected.Count} selected" : $"{view.Length} shown  /  {Profile.Enabled.Count} enabled";
-        ImportActions.Visibility = JarButton.Visibility = importing ? Visibility.Visible : Visibility.Collapsed;
-        LibraryFilters.Visibility = importing ? Visibility.Collapsed : Visibility.Visible;
+        ImportActions.IsVisible = JarButton.IsVisible = importing;
+        LibraryFilters.IsVisible = !importing;
         BulkButton.IsEnabled = selected.Count != 0;
         RenderPause();
-        OptimiserButton.Visibility = fixture || (library.State.Game is { } game && (!Discovery.HasOptimiserEngine(game) || library.Optimiser is null))
-            ? Visibility.Visible : Visibility.Collapsed;
+        OptimiserButton.IsVisible = fixture || (library.State.Game is { } game && (!Discovery.HasOptimiserEngine(game) || library.Optimiser is null));
         LibraryView.Tag = importing ? null : "Active";
         ImportView.Tag = importing ? "Active" : null;
         AllMods.Tag = filter == LibraryFilter.All ? "Active" : null;
@@ -237,7 +217,7 @@ public partial class MainWindow : Window
         ReviewMods.Tag = filter == LibraryFilter.Review ? "Active" : null;
         var needsReview = library.State.Entries.Values.Count(NeedsReview);
         ReviewMods.Content = needsReview == 0 ? "Needs review" : $"Needs review ({needsReview})";
-        EmptyLibrary.Visibility = view.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyLibrary.IsVisible = view.Length == 0;
         EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : importing ? "No mods to import" : "No mods in this view";
         RenderDetails();
     }
@@ -252,50 +232,49 @@ public partial class MainWindow : Window
         var enabled = entry is not null && Profile.Enabled.ContainsKey(entry.Mod.Key);
         var revision = entry?.Current;
         var currentScan = revision is not null && revision.Scanner == library.ScannerName;
-        ToggleButton.Visibility = entry is not null && !importing ? Visibility.Visible : Visibility.Collapsed;
+        ToggleButton.IsVisible = entry is not null && !importing;
         ToggleButton.Content = enabled ? "Disable in profile" : "Enable in profile";
         var needs = entry is null ? null : missing.GetValueOrDefault(entry.Mod.Key);
         ToggleButton.IsEnabled = enabled || needs is null;
-        MissingCard.Visibility = needs is not null ? Visibility.Visible : Visibility.Collapsed;
+        MissingCard.IsVisible = needs is not null;
         MissingText.Text = needs is null ? "" : $"Install {string.Join(" and ", needs)} to use this mod, then press Scan for new mods.";
-        DependencyButton.Visibility = entry?.Mod.Requires.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DependencyButton.IsVisible = entry?.Mod.Requires.Length > 0;
         DependencyButton.Content = needs is null ? "Resolve dependencies" : "Find in Workshop";
         var allowed = revision?.Decision == VersionDecision.Approved;
         var refused = revision?.Decision == VersionDecision.Denied;
         var issue = entry?.Issue;
-        ReviewActions.Visibility = revision is not null && issue is null ? Visibility.Visible : Visibility.Collapsed;
-        RetryButton.Visibility = ReportButton.Visibility = issue is not null ? Visibility.Visible : Visibility.Collapsed;
+        ReviewActions.IsVisible = revision is not null && issue is null;
+        RetryButton.IsVisible = ReportButton.IsVisible = issue is not null;
         RetryButton.IsEnabled = !working;
         ReviewTitle.Text = issue is null ? "What this mod can do" : "Why it's blocked";
-        ReviewTitle.Foreground = (Brush)FindResource(issue is null ? "Ink" : "Danger");
+        ReviewTitle.Foreground = Paint(issue is null ? "Ink" : "Danger");
         BypassButton.Content = issue is null ? "Allow without antivirus" : "Allow anyway";
         ApproveButton.IsEnabled = allowed || ((currentScan || revision?.AntivirusSkipped == true) && entry?.Issue is null);
         ApproveButton.Tag = allowed ? "Yes" : null;
         ApproveButton.Content = allowed ? "Allowed" : "Allow";
         DenyButton.Tag = refused ? "No" : null;
         DenyButton.Content = refused ? "Won't load" : "Don't load";
-        BypassButton.Visibility = entry is { Missing: false } && !library.SkipsScan(entry) && (entry.Issue is not null || (!currentScan && revision?.AntivirusSkipped != true))
-            ? Visibility.Visible : Visibility.Collapsed;
+        BypassButton.IsVisible = entry is { Missing: false } && !library.SkipsScan(entry) && (entry.Issue is not null || (!currentScan && revision?.AntivirusSkipped != true));
         BypassButton.IsEnabled = !working;
-        RollbackButton.Visibility = entry is not null && PreviousApproved(entry) is not null ? Visibility.Visible : Visibility.Collapsed;
-        LatestButton.Visibility = entry is not null && Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not null ? Visibility.Visible : Visibility.Collapsed;
-        WorkshopButton.Visibility = entry?.Mod.WorkshopId is not null ? Visibility.Visible : Visibility.Collapsed;
+        RollbackButton.IsVisible = entry is not null && PreviousApproved(entry) is not null;
+        LatestButton.IsVisible = entry is not null && Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not null;
+        WorkshopButton.IsVisible = entry?.Mod.WorkshopId is not null;
         if (entry is null)
         {
             DetailsTitle.Text = "No mod selected";
             DetailsBody.Text = "";
-            DetailsIcon.Background = (Brush)FindResource("BlueSurface");
-            DetailsGlyph.Foreground = (Brush)FindResource("Blue");
+            DetailsIcon.Background = Paint("BlueSurface");
+            DetailsGlyph.Foreground = Paint("Blue");
             DetailsGlyph.Text = "\uE946";
-            ReviewCard.Visibility = Visibility.Collapsed;
+            ReviewCard.IsVisible = false;
             return;
         }
         var row = new ModRow(this, entry);
         DetailsIcon.Background = row.KindBackground;
         DetailsGlyph.Foreground = row.KindColor;
         DetailsGlyph.Text = row.KindGlyph;
-        ReviewCard.Visibility = Visibility.Visible;
-        AccessReport.ToolTip = null;
+        ReviewCard.IsVisible = true;
+        ToolTip.SetTip(AccessReport, null);
         DetailsTitle.Text = entry.Mod.Name;
         var details = new List<string> { entry.Mod.Origin + (entry.Mod.WorkshopId is null ? "" : $" #{entry.Mod.WorkshopId}") };
         if (entry.Mod.Requires.Length > 0)
@@ -313,7 +292,7 @@ public partial class MainWindow : Window
                 : Inspection.Describe(revision.Findings);
             var scanStatus = revision.AntivirusSkipped ? "Antivirus skipped by user" : currentScan ? $"{revision.Scanner} passed" : $"Needs {library.ScannerName} scan";
             AccessReport.Text = $"Version {revision.Digest[..12]}\n{scanStatus}   |   {Decision(revision)}\n\n{access}";
-            AccessReport.ToolTip = string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Location}").Distinct().Take(20));
+            ToolTip.SetTip(AccessReport, revision.Findings.Length == 0 ? null : string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Location}").Distinct().Take(20)));
         }
         else
             AccessReport.Text = library.SkipsScan(entry) ? "Only Lua and game files, so it isn't scanned. You can change this in Settings." : "Scan pending";
@@ -388,12 +367,17 @@ public partial class MainWindow : Window
 
     private async void ImportJar(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "Java archives (*.jar)|*.jar", Multiselect = true, Title = "Import Java archives" };
-        if (working || dialog.ShowDialog(this) != true)
+        if (working)
+            return;
+        var files = (await StorageProvider.OpenFilePickerAsync(new()
+        {
+            Title = "Import Java archives", AllowMultiple = true, FileTypeFilter = [new("Java archives (*.jar)") { Patterns = ["*.jar"] }]
+        })).Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
+        if (files.Length == 0 || working)
             return;
         await Work(async (progress, token) =>
         {
-            var entries = dialog.FileNames.Select(Discovery.ReadJar).ToArray();
+            var entries = files.Select(Discovery.ReadJar).ToArray();
             library.Import(new(library.State.Game, entries));
             if (library.State.ScansPaused)
                 return $"Imported {entries.Length} Java archives. Antivirus scans are paused.";
@@ -409,7 +393,7 @@ public partial class MainWindow : Window
         if (working || fixture || library.State.Game is not { } game)
             return;
         var profile = Profile;
-        if (!Discovery.HasOptimiserEngine(game) && !EditDialog.Confirm(this, "Install PZO?",
+        if (!Discovery.HasOptimiserEngine(game) && !await EditDialog.Confirm(this, "Install PZO?",
                 "Project Zomboid Optimiser makes the game run faster. This downloads the latest version and sets it up for the normal game too.\n\n"
                 + "Your current launch settings are backed up first. Close Project Zomboid before you continue.", "Install PZO"))
             return;
@@ -454,8 +438,8 @@ public partial class MainWindow : Window
 
     private async void ScanNewMods(object sender, RoutedEventArgs e)
     {
-        if (importing && Discovery.IsItem(Search.Text.Trim()) && !Mods.Items.OfType<ModRow>().Any())
-            Workshop(Search.Text.Trim());
+        if (importing && Discovery.IsItem(SearchText) && !Mods.Items.OfType<ModRow>().Any())
+            Workshop(SearchText);
         else
             await ScanLibrary(retry: true);
     }
@@ -470,7 +454,7 @@ public partial class MainWindow : Window
             library.UpdateReports(token);
             progress("Detecting installed and subscribed mods");
             library.Import(Discovery.Find(library.State.Game));
-            await Dispatcher.InvokeAsync(() => Refresh());
+            await Dispatcher.UIThread.InvokeAsync(() => Refresh());
             if (library.State.ScansPaused)
                 return $"{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
             var required = library.State.Profiles.SelectMany(profile => profile.Enabled.Keys).ToHashSet();
@@ -497,14 +481,14 @@ public partial class MainWindow : Window
         }, canScan: true);
     }
 
-    private void Review(bool approve)
+    private async Task Review(bool approve)
     {
         if (working || Current is not { Current: { } revision } entry
             || revision.Decision == (approve ? VersionDecision.Approved : VersionDecision.Denied))
             return;
         if (approve)
         {
-            if (!AskPermission(entry, revision, "Cancel"))
+            if (!await AskPermission(entry, revision, "Cancel"))
                 return;
         }
         library.Decide(entry, revision, approve);
@@ -512,16 +496,16 @@ public partial class MainWindow : Window
         Status.Text = approve ? "Allowed. Updates to this mod will ask again." : "This version won't load.";
     }
 
-    private bool AskPermission(LibraryEntry entry, Revision revision, string no)
+    private async Task<bool> AskPermission(LibraryEntry entry, Revision revision, string no)
     {
         var wants = revision.Findings.Length == 0 ? "No file, internet or program access was found in it." : "It can:\n\n" + Inspection.Describe(revision.Findings);
-        return EditDialog.Confirm(this, $"Allow {entry.Mod.Name}?",
+        return await EditDialog.Confirm(this, $"Allow {entry.Mod.Name}?",
             $"{wants}\n\nOnce allowed, the mod isn't limited to this list. Places it works out while running can't be shown here, but the KnoxWard menu in the game logs what it uses.",
             "Allow", confirmByDefault: false, no: no);
     }
 
-    private void ApproveVersion(object sender, RoutedEventArgs e) => Review(true);
-    private void DenyVersion(object sender, RoutedEventArgs e) => Review(false);
+    private async void ApproveVersion(object sender, RoutedEventArgs e) => await Review(true);
+    private async void DenyVersion(object sender, RoutedEventArgs e) => await Review(false);
 
     private async void ScanAgain(object sender, RoutedEventArgs e)
     {
@@ -537,10 +521,10 @@ public partial class MainWindow : Window
         }, canScan: true);
     }
 
-    private void ShowReport(object sender, RoutedEventArgs e)
+    private async void ShowReport(object sender, RoutedEventArgs e)
     {
         if (Current is { Issue: { } issue } entry)
-            EditDialog.Confirm(this, $"Scan report: {entry.Mod.Name}", issue, "Close", cancel: false);
+            await EditDialog.Confirm(this, $"Scan report: {entry.Mod.Name}", issue, "Close", cancel: false);
     }
 
     private async void AllowUnscanned(object sender, RoutedEventArgs e)
@@ -551,7 +535,7 @@ public partial class MainWindow : Window
         {
             var digest = library.SourceDigest(entry);
             var risk = entry.Issue is { } issue ? "\n\n" + ScanIssue.Explain(issue) : "";
-            var approved = await Dispatcher.InvokeAsync(() => EditDialog.Confirm(this, "Allow without antivirus?",
+            var approved = await Dispatcher.UIThread.InvokeAsync(() => EditDialog.Confirm(this, "Allow without antivirus?",
                 $"{entry.Mod.Name}   {digest[..12]}\n\nAn unscanned mod may contain malware or tamper with your profile. Only continue if you trust this exact version.{risk}\n\nThe exception is recorded for this version only.",
                 "Allow unscanned version", confirmByDefault: false));
             if (!approved)
@@ -584,13 +568,13 @@ public partial class MainWindow : Window
         Refresh(entry.Mod.Key);
     }
 
-    private void ResolveDependencies(object sender, RoutedEventArgs e)
+    private async void ResolveDependencies(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry)
             return;
         if (missing.GetValueOrDefault(entry.Mod.Key) is { } needs)
         {
-            OfferDependency(new(entry.Mod.Name, needs[0]));
+            await OfferDependency(new(entry.Mod.Name, needs[0]));
             return;
         }
         var trial = new Profile();
@@ -610,14 +594,14 @@ public partial class MainWindow : Window
             Refresh();
             Status.Text = $"{required.Length} dependencies ready for review.";
         }
-        catch (MissingDependencyException error) { OfferDependency(error); }
+        catch (MissingDependencyException error) { await OfferDependency(error); }
         catch (InvalidDataException error) { Status.Text = error.Message; }
     }
 
-    private void OfferDependency(MissingDependencyException error)
+    private async Task OfferDependency(MissingDependencyException error)
     {
         Status.Text = error.Message;
-        if (fixture || !EditDialog.Confirm(this, "Missing dependency", error.Message, "Find in Workshop"))
+        if (fixture || !await EditDialog.Confirm(this, "Missing dependency", error.Message, "Find in Workshop"))
             return;
         if (error.Dependency.Equals(Discovery.BuddyId, StringComparison.OrdinalIgnoreCase))
             Workshop(Discovery.BuddyItem);
@@ -634,11 +618,51 @@ public partial class MainWindow : Window
             Workshop(item);
     }
 
-    private void NewProfile(object sender, RoutedEventArgs e)
+    // Once per profile, and only if there is anything to bring in
+    private async Task AskAboutSaves(Profile profile)
+    {
+        if (!fixture && profile.ShareSaves is null && ProfileSaves.Find() is { Count: > 0 } saves)
+            await ChooseSaves(profile, saves);
+    }
+
+    private async Task ChooseSaves(Profile profile, IReadOnlyList<SaveGame> saves)
     {
         if (working)
             return;
-        var name = EditDialog.Ask(this, "New profile", "Profile name");
+        if (running is { HasExited: false })
+        {
+            Status.Text = "Close the game before changing its saves.";
+            return;
+        }
+        var window = new SavesWindow(this, profile, saves);
+        // A Steam launch that arrives now waits for the answer
+        working = true;
+        bool accepted;
+        try { accepted = await window.ShowDialog<bool>(this); }
+        finally { working = false; }
+        profile.ShareSaves = accepted ? window.Share : profile.ShareSaves ?? false;
+        library.Save();
+        if (!accepted)
+            return;
+        var chosen = window.Chosen;
+        await Work(async (progress, token) =>
+        {
+            await Task.Yield();
+            if (profile.ShareSaves == true)
+            {
+                ProfileSaves.Apply(library, profile);
+                return $"{profile.Name} now uses the normal game's saves.";
+            }
+            var copied = ProfileSaves.Import(library, profile, chosen, progress, token);
+            return copied == 0 ? $"{profile.Name} has its own saves." : $"Copied {copied} {(copied == 1 ? "save" : "saves")} into {profile.Name}.";
+        }, canScan: true, job: "copy");
+    }
+
+    private async void NewProfile(object sender, RoutedEventArgs e)
+    {
+        if (working)
+            return;
+        var name = await EditDialog.Ask(this, "New profile", "Profile name");
         if (string.IsNullOrWhiteSpace(name))
             return;
         name = name.Trim();
@@ -651,6 +675,7 @@ public partial class MainWindow : Window
         library.State.Profiles.Add(added);
         library.Save();
         RefreshProfiles(added.Id);
+        await AskAboutSaves(added);
     }
 
     private void OpenProfile(object sender, RoutedEventArgs e)
@@ -665,8 +690,10 @@ public partial class MainWindow : Window
         if (working)
             return;
         var settings = new SettingsWindow(this, library, Profile);
-        settings.ShowDialog();
+        await settings.ShowDialog(this);
         Refresh();
+        if (settings.ChooseSaves)
+            await ChooseSaves(Profile, ProfileSaves.Find());
         if (settings.Rescan)
             await ScanLibrary();
     }
@@ -676,6 +703,7 @@ public partial class MainWindow : Window
         if (fixture || working || running is { HasExited: false })
             return;
         var profile = Profile;
+        await AskAboutSaves(profile);
         await Work(async (progress, token) =>
         {
             Selection choice;
@@ -685,14 +713,14 @@ public partial class MainWindow : Window
                 var undecided = choice.Skipped.Where(item => item.Review is not null).ToArray();
                 if (undecided.Length == 0)
                     break;
-                await Dispatcher.InvokeAsync(() =>
+                await Dispatcher.UIThread.InvokeAsync(async () =>
                 {
                     foreach (var item in undecided)
-                        library.Decide(item.Entry, item.Review!, AskPermission(item.Entry, item.Review!, "Don't load"));
+                        library.Decide(item.Entry, item.Review!, await AskPermission(item.Entry, item.Review!, "Don't load"));
                 });
             }
             var failed = choice.Skipped.Where(item => !item.Refused).Select(item => $"{item.Entry.Mod.Name}\n{ScanIssue.Explain(item.Reason)}").ToArray();
-            if (failed.Length != 0 && !await Dispatcher.InvokeAsync(() => EditDialog.Confirm(this, "Some mods can't load",
+            if (failed.Length != 0 && !await Dispatcher.UIThread.InvokeAsync(() => EditDialog.Confirm(this, "Some mods can't load",
                     string.Join("\n\n", failed), "Play without them")))
                 return "Launch cancelled.";
             var plan = GameLaunch.Prepare(library, profile, choice.Versions);
@@ -704,7 +732,7 @@ public partial class MainWindow : Window
         }, canScan: true);
     }
 
-    private async Task Work(Func<Action<string>, CancellationToken, Task<string>> operation, bool canScan = false)
+    private async Task Work(Func<Action<string>, CancellationToken, Task<string>> operation, bool canScan = false, string job = "scan")
     {
         if (working)
             return;
@@ -713,35 +741,36 @@ public partial class MainWindow : Window
         activeScan = cancellation;
         Profiles.IsEnabled = Play.IsEnabled = false;
         BypassButton.IsEnabled = RetryButton.IsEnabled = false;
-        Busy.Visibility = Visibility.Visible;
-        CancelButton.Visibility = canScan ? Visibility.Visible : Visibility.Collapsed;
+        Busy.IsVisible = true;
+        CancelButton.IsVisible = canScan;
         CancelButton.IsEnabled = true;
+        CancelButton.Content = $"Cancel {job}";
         try
         {
             var token = cancellation?.Token ?? CancellationToken.None;
-            Status.Text = await Task.Run(() => operation(text => Dispatcher.BeginInvoke(() =>
+            Status.Text = await Task.Run(() => operation(text => Dispatcher.UIThread.Post(() =>
             {
                 if (!token.IsCancellationRequested)
                     Status.Text = text;
             }), token));
         }
-        catch (MissingDependencyException error) { OfferDependency(error); }
+        catch (MissingDependencyException error) { await OfferDependency(error); }
         catch (OperationCanceledException) when (cancellation?.IsCancellationRequested == true)
         {
-            Status.Text = "Scan stopped. Completed results are kept.";
+            Status.Text = job == "scan" ? "Scan stopped. Completed results are kept." : "Copy stopped. Saves already copied are kept.";
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException
                                             or ScanPausedException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
         {
             Status.Text = error.Message.ReplaceLineEndings(" ");
-            EditDialog.Confirm(this, "Profile needs attention", error.Message, "OK", cancel: false);
+            await EditDialog.Confirm(this, "Profile needs attention", error.Message, "OK", cancel: false);
         }
         finally
         {
             working = false;
             activeScan = null;
             Profiles.IsEnabled = Play.IsEnabled = true;
-            Busy.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+            Busy.IsVisible = CancelButton.IsVisible = false;
             Refresh();
             if (closing)
             {
@@ -758,119 +787,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SeedFixture()
-    {
-        Mod[] mods = [new("fixture-buddy", "ZombieBuddy", "fixture", "ZombieBuddy", "3619862853", ModKind.ZombieBuddy, []),
-            new("fixture-limbs", "Project Real Limbs", "fixture", "RealLimbs", "3827957976", ModKind.ZombieBuddy, ["ZombieBuddy"], "42.21"),
-            new("fixture-view", "Viewpoint", "fixture", "Viewpoint", "3809306528", ModKind.ZombieBuddy, ["ZombieBuddy"], "42.22", "42.22"),
-            new("fixture-agent", "Frame diagnostics", "fixture.jar", "", null, ModKind.Agent, []),
-            new("fixture-map", "Knox County map pack", "fixture", "KnoxMap", "12345", ModKind.Game, [], LuaOnly: true),
-            new("fixture-patch", "Boots patch", "fixture", "BootsPatch", "12346", ModKind.Game, ["BootsExpanded"], LuaOnly: true)];
-        foreach (var mod in mods)
-            library.State.Entries[mod.Key] = new() { Mod = mod };
-        var runtime = library.State.Entries["fixture-buddy"];
-        runtime.Latest = new string('a', 64);
-        runtime.Revisions[runtime.Latest] = new(runtime.Mod, runtime.Latest, DateTimeOffset.UtcNow, "Fixture", [], VersionDecision.Approved, library.ScannerName);
-        var example = library.State.Entries["fixture-limbs"];
-        example.Latest = new string('b', 64);
-        example.Revisions[example.Latest] = new(example.Mod, example.Latest, DateTimeOffset.UtcNow, "Fixture",
-            [new Finding("Read or write files", "Example.jar", "<Zomboid>/Lua/limbs.json"), new Finding("Read or write files", "Example.jar", ".../config.txt"),
-                new Finding("Use the internet", "Example.jar", "example.com")], Scanner: library.ScannerName);
-    }
-
-    private void VerifyFixture(string capture)
-    {
-        try
-        {
-            Search.Text = "ZombieBuddy";
-            UpdateLayout();
-            var typed = (ScrollViewer)Search.Template.FindName("PART_ContentHost", Search);
-            if (typed.ViewportHeight < typed.ExtentHeight)
-                throw new InvalidOperationException("The search text does not fit its box.");
-            SelectAll(this, new RoutedEventArgs());
-            if (selected.Count != 1 || !selected.Contains("fixture-buddy"))
-                throw new InvalidOperationException("Select All did not respect the active search.");
-            ClearSelection(this, new RoutedEventArgs());
-            Search.Clear();
-            SelectAll(this, new RoutedEventArgs());
-            if (selected.Count != library.State.Entries.Count)
-                throw new InvalidOperationException("Select All did not select the full unfiltered library.");
-            Mods.SelectedItem = Mods.Items.OfType<ModRow>().Single(row => row.Entry.Mod.Key == "fixture-limbs");
-            Capture(capture);
-            ApplyFilter(LibraryFilter.Review);
-            ShowLibrary(this, new RoutedEventArgs());
-            if (!Mods.Items.OfType<ModRow>().Select(row => row.Entry.Mod.Key).Order().SequenceEqual(["fixture-limbs", "fixture-patch"]))
-                throw new InvalidOperationException("Needs review did not filter the library.");
-            ApplyFilter(LibraryFilter.Java);
-            if (Mods.Items.Count != 4)
-                throw new InvalidOperationException("The Java filter included a non-Java mod.");
-            ApplyFilter(LibraryFilter.Lua);
-            if (!Mods.Items.OfType<ModRow>().Select(row => row.Entry.Mod.Key).Order().SequenceEqual(["fixture-map", "fixture-patch"]))
-                throw new InvalidOperationException("The Lua filter included a Java mod.");
-            EnableShown(this, new RoutedEventArgs());
-            if (!Profile.Enabled.ContainsKey("fixture-map") || Profile.Enabled.Count != 1)
-                throw new InvalidOperationException("Enable all ignored the filter or a missing dependency.");
-            if (Mods.Items.OfType<ModRow>().Single(row => row.Entry.Mod.Key == "fixture-map").Status != "Enabled")
-                throw new InvalidOperationException("A Lua mod is waiting for a scan it doesn't need.");
-            DisableShown(this, new RoutedEventArgs());
-            ApplyFilter(LibraryFilter.All);
-            Mods.SelectedItem = Mods.Items.OfType<ModRow>().Single(row => row.Entry.Mod.Key == "fixture-patch");
-            ToggleMod(this, new RoutedEventArgs());
-            if (ToggleButton.IsEnabled || Profile.Enabled.Count != 0)
-                throw new InvalidOperationException("A mod with a missing dependency could be enabled.");
-            if (Environment.GetEnvironmentVariable("KNOXWARD_UI_LIBRARY_CAPTURE") is { Length: > 0 } libraryCapture)
-                Capture(libraryCapture);
-            ShowImport(this, new RoutedEventArgs());
-            ClearSelection(this, new RoutedEventArgs());
-            Search.Text = "Frame diagnostics";
-            SelectAll(this, new RoutedEventArgs());
-            AddSelected(this, new RoutedEventArgs());
-            if (importing || !Profile.Enabled.ContainsKey("fixture-agent") || Profile.Enabled.Count != 1)
-                throw new InvalidOperationException("Add to profile did not apply the selected import.");
-            TogglePause(this, new RoutedEventArgs());
-            if (!library.State.ScansPaused || PauseLabel.Text != "Resume scans")
-                throw new InvalidOperationException("Pause did not stop the queue.");
-            TogglePause(this, new RoutedEventArgs());
-            if (library.State.ScansPaused || PauseLabel.Text != "Pause scans")
-                throw new InvalidOperationException("Resume did not reopen the queue.");
-            Application.Current.Shutdown();
-        }
-        catch (Exception error)
-        {
-            File.WriteAllText(capture + ".error", error.ToString());
-            Application.Current.Shutdown(1);
-        }
-    }
-
-    private void Capture(string path)
-    {
-        UpdateLayout();
-        var client = (FrameworkElement)Content;
-        var bitmap = new RenderTargetBitmap((int)client.ActualWidth, (int)client.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(client);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(path);
-        encoder.Save(stream);
-    }
-
     private enum LibraryFilter { All, Java, Lua, Review }
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int bytes);
-
-    private sealed class ModRow(MainWindow window, LibraryEntry entry)
+    internal sealed class ModRow(MainWindow window, LibraryEntry entry)
     {
         public LibraryEntry Entry { get; } = entry;
         public string Name => Entry.Mod.Name;
         public string Origin => Entry.Mod.Origin + (Entry.Mod.WorkshopId is null ? "" : $"  #{Entry.Mod.WorkshopId}");
         public string Type => Entry.Mod.Kind switch { ModKind.Game => "Game mod", ModKind.Agent => "Java agent", ModKind.Library => "Java library", _ => "ZombieBuddy" };
-        public Visibility SelectionVisibility => window.importing ? Visibility.Visible : Visibility.Collapsed;
+        public bool Selectable => window.importing;
         public string KindGlyph => Entry.Mod.Kind switch { ModKind.Game => "\uE7FC", ModKind.Agent => "\uE945", ModKind.Library => "\uE8F1", _ => "\uE7B8" };
-        public Brush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
-        public Brush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });
-        private bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
-        public Visibility WarningVisibility => Incomplete ? Visibility.Visible : Visibility.Collapsed;
+        public IBrush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
+        public IBrush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });
+        public bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
         public string Status => Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"
@@ -883,14 +812,14 @@ public partial class MainWindow : Window
                 VersionDecision.Approved => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Allowed",
                 _ => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Scan pending" : "Detected"
             };
-        public Brush StatusBrush => Resource(Status switch
+        public IBrush StatusBrush => Resource(Status switch
         {
             "Scan blocked" or "Won't load" or "Source missing" => "Danger",
             "Missing dependency" or "Needs decision" or "Scan pending" or "Allowed unscanned" => "Attention",
             "Enabled" or "Allowed" or "Pinned" => "Positive",
             _ => "Muted"
         });
-        public Brush StatusBackground => Resource(Status switch
+        public IBrush StatusBackground => Resource(Status switch
         {
             "Scan blocked" or "Won't load" or "Source missing" => "DangerSurface",
             "Missing dependency" or "Needs decision" or "Scan pending" or "Allowed unscanned" => "AttentionSurface",
@@ -898,7 +827,7 @@ public partial class MainWindow : Window
             _ => "Raised"
         });
 
-        private Brush Resource(string name) => (Brush)window.FindResource(name);
+        private IBrush Resource(string name) => window.Paint(name);
 
         public bool Marked
         {

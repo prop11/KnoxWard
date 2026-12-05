@@ -32,7 +32,7 @@ public static class Discovery
     public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
     {
         home ??= UserZomboid;
-        libraries ??= OperatingSystem.IsWindows() ? SteamLibraries() : [];
+        libraries ??= SteamLibraries();
         game ??= FindGame(libraries);
         var mods = new Dictionary<string, Mod>(StringComparer.OrdinalIgnoreCase);
         foreach (var library in libraries)
@@ -196,17 +196,32 @@ public static class Discovery
         return result;
     }
 
-    [SupportedOSPlatform("windows")]
-    private static string[] SteamLibraries()
+    private static string[] SteamLibraries() => (OperatingSystem.IsWindows() ? [WindowsSteam()] : LinuxSteam()).SelectMany(root =>
     {
-        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
-        if (key?.GetValue("SteamPath") is not string root)
-            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
         var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
         var paths = File.Exists(vdf) ? Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"\\r\\n]+)\"")
             .Select(match => match.Groups[1].Value.Replace("\\\\", "\\")) : [];
-        return paths.Prepend(root).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return paths.Prepend(root);
+    }).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
+
+    [SupportedOSPlatform("windows")]
+    private static string WindowsSteam()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+        return key?.GetValue("SteamPath") as string ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
     }
+
+    // The usual package, Flatpak and Snap. Several of these are links to the same folder.
+    private static IEnumerable<string> LinuxSteam() => new[] { ".local/share/Steam", ".steam/steam", ".steam/root",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam", "snap/steam/common/.local/share/Steam" }
+        .Select(path => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path)).Where(Directory.Exists)
+        .Select(path => Directory.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path);
+
+    internal static readonly string Java = Path.Combine("jre64", "bin", OperatingSystem.IsWindows() ? "javaw.exe" : "java");
+
+    /// <summary>The folder with the game's own files, which the Linux version keeps one level further down.</summary>
+    public static string? ReadGame(string folder) => new[] { folder, Path.Combine(folder, "projectzomboid") }
+        .FirstOrDefault(path => File.Exists(Path.Combine(path, "projectzomboid.jar")) && File.Exists(Path.Combine(path, Java)));
 
     private static string? FindGame(IEnumerable<string> libraries)
     {
@@ -217,12 +232,8 @@ public static class Discovery
             if (!File.Exists(manifest))
                 continue;
             var match = Regex.Match(File.ReadAllText(manifest), "\"installdir\"\\s+\"([^\"\\\\/]+)\"");
-            if (match.Success)
-            {
-                var game = Path.Combine(apps, "common", match.Groups[1].Value);
-                if (File.Exists(Path.Combine(game, "ProjectZomboid64.json")))
-                    return game;
-            }
+            if (match.Success && ReadGame(Path.Combine(apps, "common", match.Groups[1].Value)) is { } game)
+                return game;
         }
         return null;
     }

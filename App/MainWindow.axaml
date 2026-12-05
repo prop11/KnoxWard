@@ -1,0 +1,222 @@
+<Window x:Class="PzMods.Desktop.MainWindow" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:PzMods.Desktop" Title="KnoxWard" Icon="/Assets/KnoxWard.ico" Width="1360" Height="821" MinWidth="1034" MinHeight="646"
+        Background="{StaticResource Canvas}" Foreground="{StaticResource Ink}" FontFamily="{x:Static app:Fonts.Text}"
+        FontSize="14" TextOptions.TextRenderingMode="Antialias" WindowStartupLocation="CenterScreen">
+  <Grid Background="{StaticResource Canvas}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="202"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Background="{StaticResource Rail}" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="13,23,13,15">
+        <StackPanel DockPanel.Dock="Top">
+          <StackPanel Orientation="Horizontal" Margin="8,0,0,33">
+            <Border Width="37" Height="37" Background="{StaticResource Accent}" CornerRadius="10">
+              <Path Width="19" Height="20" Stretch="Uniform" Stroke="#17230E" StrokeThickness="1.8" StrokeJoin="Round"
+                    Data="M 10,0 L 19,4 L 18,12 Q 17,17 10,20 Q 3,17 2,12 L 1,4 Z M 7,5 L 7,14 M 7,10 L 13,5 M 7,10 L 13,14"/>
+            </Border>
+            <TextBlock Text="KnoxWard" FontSize="23" FontWeight="Bold" Margin="9,0,0,1" VerticalAlignment="Center"/>
+          </StackPanel>
+          <Button x:Name="LibraryView" Click="ShowLibrary" Classes="Navigation" Margin="0,0,0,4" AutomationProperties.Name="Library">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8F1;" Width="26" Classes="IconText"/><TextBlock Text="Library"/></StackPanel>
+          </Button>
+          <Button x:Name="ImportView" Click="ShowImport" Classes="Navigation" Margin="0,0,0,17" AutomationProperties.Name="Import mods">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Classes="IconText"/><TextBlock Text="Import mods"/></StackPanel>
+          </Button>
+          <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="7,0,7,15"/>
+          <DockPanel Margin="8,0,4,5">
+            <Button DockPanel.Dock="Right" Classes="TextButton" Click="NewProfile" Content="+" Padding="8,1" FontSize="20"
+                    ToolTip.Tip="New profile" AutomationProperties.Name="New profile"/>
+            <TextBlock Text="Profiles" Classes="Quiet" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </DockPanel>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+          <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="7,0,7,9"/>
+          <Button x:Name="OptimiserButton" Click="InstallOptimiser" Classes="Navigation" AutomationProperties.Name="Install PZO"
+                  ToolTip.Tip="Project Zomboid Optimiser">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Classes="IconText" Foreground="{StaticResource Accent}"/><TextBlock Text="Install PZO"/></StackPanel>
+          </Button>
+          <Button Click="SetupBuddy" Classes="Navigation" AutomationProperties.Name="Set up ZombieBuddy" ToolTip.Tip="Set up ZombieBuddy">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7B8;" Width="26" Classes="IconText"/><TextBlock Text="ZombieBuddy"/></StackPanel>
+          </Button>
+          <Button Click="OpenProfile" Classes="Navigation" AutomationProperties.Name="Open profile folder">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B7;" Width="26" Classes="IconText"/><TextBlock Text="Profile folder"/></StackPanel>
+          </Button>
+          <Button Click="ShowSettings" Classes="Navigation" AutomationProperties.Name="Installation settings">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Width="26" Classes="IconText"/><TextBlock Text="Settings"/></StackPanel>
+          </Button>
+        </StackPanel>
+        <ListBox x:Name="Profiles" SelectionChanged="ChangeProfile" AutomationProperties.Name="Profiles">
+          <ListBox.ItemTemplate><DataTemplate>
+            <StackPanel Orientation="Horizontal" Margin="2,4">
+              <TextBlock Text="&#xE77B;" Width="26" Classes="IconText" Foreground="{StaticResource Blue}"/>
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold" MaxWidth="125"/>
+            </StackPanel>
+          </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <Grid Grid.Column="1" Margin="25,21,25,12">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Height="154" CornerRadius="15" BorderBrush="#35465A" BorderThickness="1" Margin="0,0,0,20" ClipToBounds="True">
+        <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#192737"/><GradientStop Color="#344862" Offset="1"/></LinearGradientBrush></Border.Background>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="5*"/></Grid.ColumnDefinitions>
+          <Border Grid.Column="1" CornerRadius="0,14,14,0">
+            <Border.OpacityMask><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%"><GradientStop Color="#00000000"/><GradientStop Color="#FF000000" Offset=".32"/></LinearGradientBrush></Border.OpacityMask>
+            <Border.Background><ImageBrush Source="/Assets/checkpoint.png" Stretch="UniformToFill" AlignmentX="Right" AlignmentY="Center"/></Border.Background>
+          </Border>
+          <Border Grid.ColumnSpan="2" CornerRadius="14">
+            <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%"><GradientStop Color="#FA142132"/>
+              <GradientStop Color="#EA142132" Offset=".26"/><GradientStop Color="#4218222F" Offset=".74"/><GradientStop Color="#69111A25" Offset="1"/></LinearGradientBrush></Border.Background>
+          </Border>
+          <Grid Grid.ColumnSpan="2" Margin="25,19,23,19">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="PROJECT ZOMBOID / BUILD 42" Foreground="#B8C9DA" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="ProfileName" FontSize="36" FontWeight="Bold" Margin="0,2,12,8"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xEA18;" Classes="IconText" Foreground="{StaticResource Accent}" FontSize="13" Margin="0,0,6,0"/>
+                <TextBlock x:Name="SandboxPolicy" Classes="Quiet" Foreground="#C7D4E3" FontSize="12"/>
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="Play" Classes="Primary" VerticalAlignment="Bottom" Padding="15,11"
+                    Click="PlayGame" AutomationProperties.Name="Play">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" Classes="IconText" FontSize="13" Margin="0,0,8,0"/><TextBlock Text="Play" FontWeight="Bold"/></StackPanel>
+            </Button>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" Margin="0,0,0,13">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="Heading" Text="Mod library" FontSize="26" FontWeight="Bold"/>
+          <TextBlock x:Name="Summary" Classes="Quiet" Margin="14,4,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="JarButton" Content="Import JAR" Click="ImportJar" Margin="0,0,7,0"/>
+          <Button x:Name="PauseButton" Click="TogglePause" Margin="0,0,7,0" AutomationProperties.Name="Pause or resume antivirus scans">
+            <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseIcon" Text="&#xE769;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock x:Name="PauseLabel" Text="Pause scans"/></StackPanel>
+          </Button>
+          <Button x:Name="ScanButton" Click="ScanNewMods">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock Text="Scan for new mods"/></StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <Grid Grid.Row="2" Margin="0,0,0,12" Height="41">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid Margin="0,0,11,0">
+          <TextBox x:Name="Search" TextChanged="SearchChanged" Padding="34,9,10,9" AutomationProperties.Name="Search mods"/>
+          <TextBlock Text="&#xE721;" Classes="IconText" Foreground="{StaticResource Muted}" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+          <TextBlock x:Name="Placeholder" Text="Search mods or Workshop IDs" Classes="Quiet" VerticalAlignment="Center" Margin="35,0,0,0" IsHitTestVisible="False"/>
+        </Grid>
+        <StackPanel x:Name="LibraryFilters" Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="AllMods" Classes="TextButton" Content="All mods" Click="FilterAll" Margin="0,0,3,0"/>
+          <Button x:Name="JavaMods" Classes="TextButton" Content="Java" Click="FilterJava" Margin="0,0,3,0"/>
+          <Button x:Name="LuaMods" Classes="TextButton" Content="Lua" Click="FilterLua" Margin="0,0,3,0"/>
+          <Button x:Name="ReviewMods" Classes="TextButton" Click="FilterReview" Content="Needs review"/>
+          <Button Content="Enable all" Click="EnableShown" ToolTip.Tip="Enable every mod in this list" Margin="9,0,6,0"/>
+          <Button Content="Disable all" Click="DisableShown" ToolTip.Tip="Disable every mod in this list"/>
+        </StackPanel>
+        <StackPanel x:Name="ImportActions" Grid.Column="1" Orientation="Horizontal">
+          <Button Content="Select all" Click="SelectAll" Margin="0,0,6,0"/>
+          <Button Content="Clear" Click="ClearSelection" Classes="TextButton" Margin="0,0,7,0"/>
+          <Button x:Name="BulkButton" Content="Add to profile" Classes="Primary" Click="AddSelected"/>
+        </StackPanel>
+      </Grid>
+
+      <Grid Grid.Row="3">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
+        <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="12" Padding="9,5" Margin="0,0,13,0">
+          <DockPanel>
+            <Border Background="{StaticResource Surface}" DockPanel.Dock="Top" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="8,7,7,9">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
+                <TextBlock Text="Mod" Classes="Quiet"/>
+                <TextBlock Grid.Column="1" Text="Type" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet"/>
+                <TextBlock Grid.Column="2" Text="Status" Classes="Quiet"/>
+              </Grid>
+            </Border>
+            <Grid>
+              <ListBox x:Name="Mods" SelectionChanged="ChangeMod" AutomationProperties.Name="Mods" Padding="0,3,0,0">
+                <ListBox.ItemTemplate><DataTemplate>
+                  <Grid MinHeight="49">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
+                    <CheckBox IsChecked="{Binding Marked, Mode=TwoWay}" IsVisible="{Binding Selectable}" Margin="0,0,8,0" AutomationProperties.Name="Select mod"/>
+                    <Grid Grid.Column="1" Margin="0,1,8,1">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <Border Width="34" Height="34" HorizontalAlignment="Left" CornerRadius="8" Background="{Binding KindBackground}" ToolTip.Tip="{Binding Type}">
+                        <TextBlock Text="{Binding KindGlyph}" Foreground="{Binding KindColor}" Classes="IconText" HorizontalAlignment="Center"/>
+                      </Border>
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Origin}" Classes="Quiet" FontSize="11.5" Margin="0,3,0,0"/>
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Grid.Column="2" Text="{Binding Type}" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet" VerticalAlignment="Center"/>
+                    <Border Grid.Column="3" Background="{Binding StatusBackground}" CornerRadius="9" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE7BA;" IsVisible="{Binding Incomplete}" Foreground="{Binding StatusBrush}" Classes="IconText" FontSize="11" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </DataTemplate></ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock x:Name="EmptyLibrary" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="Quiet"/>
+            </Grid>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Column="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="12" Padding="16,14">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
+                <Border x:Name="DetailsIcon" Width="34" Height="34" CornerRadius="8" Background="{StaticResource BlueSurface}">
+                  <TextBlock x:Name="DetailsGlyph" Text="&#xE946;" Foreground="{StaticResource Blue}" Classes="IconText" HorizontalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="Mod details" Classes="Quiet" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0"/>
+              </StackPanel>
+              <TextBlock x:Name="DetailsTitle" FontSize="22" FontWeight="Bold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="DetailsBody" Classes="Quiet" Margin="0,5,0,0" TextWrapping="Wrap"/>
+              <Border x:Name="MissingCard" Background="{StaticResource AttentionSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                    <TextBlock Text="&#xE7BA;" Foreground="{StaticResource Attention}" Classes="IconText" FontSize="12" Margin="0,0,6,0"/>
+                    <TextBlock Text="Missing dependency" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold"/>
+                  </StackPanel>
+                  <TextBlock x:Name="MissingText" TextWrapping="Wrap" FontSize="12"/>
+                </StackPanel>
+              </Border>
+              <Border x:Name="ReviewCard" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
+                <StackPanel>
+                  <TextBlock x:Name="ReviewTitle" Text="What this mod can do" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
+                  <TextBlock x:Name="AccessReport" TextWrapping="Wrap" Classes="Quiet" FontSize="12"/>
+                </StackPanel>
+              </Border>
+              <WrapPanel x:Name="ReviewActions" Margin="0,10,0,0">
+                <Button x:Name="ApproveButton" Content="Allow" AutomationProperties.Name="Allow this version" Classes="Choice" Click="ApproveVersion" Margin="0,0,6,0"/>
+                <Button x:Name="DenyButton" Content="Don't load" AutomationProperties.Name="Don't load this version" Classes="Choice" Click="DenyVersion"/>
+              </WrapPanel>
+              <Button x:Name="RetryButton" Content="Scan again" Click="ScanAgain" Classes="Primary" Margin="0,10,0,0"/>
+              <Button x:Name="ReportButton" Content="Show full scan report" Click="ShowReport" Margin="0,5,0,0"/>
+              <Button x:Name="BypassButton" Content="Allow without antivirus" Click="AllowUnscanned" Classes="TextButton"
+                      Foreground="{StaticResource Attention}" Margin="0,6,0,0"/>
+              <Button x:Name="ToggleButton" Content="Enable" Click="ToggleMod" Margin="0,9,0,0"/>
+              <Button x:Name="DependencyButton" Content="Resolve dependencies" Click="ResolveDependencies" Margin="0,5,0,0"/>
+              <Button x:Name="RollbackButton" Content="Use previous allowed version" Click="Rollback" Margin="0,5,0,0"/>
+              <Button x:Name="LatestButton" Content="Follow updates" Click="FollowUpdates" Margin="0,5,0,0"/>
+              <Button x:Name="WorkshopButton" Content="Open in Workshop" Classes="TextButton" Click="OpenSelectedWorkshop" Margin="0,5,0,0"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+
+      <Grid Grid.Row="4" Margin="1,8,0,0" MinHeight="26">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="Status" Classes="Quiet" FontSize="12" VerticalAlignment="Center"/>
+        <ProgressBar Grid.Column="1" x:Name="Busy" Height="4" VerticalAlignment="Center" Foreground="{StaticResource Accent}" IsIndeterminate="True" IsVisible="False"/>
+        <Button Grid.Column="2" x:Name="CancelButton" Content="Cancel scan" Click="CancelScan" Padding="10,3" FontSize="12" Margin="10,0,0,0" IsVisible="False"/>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

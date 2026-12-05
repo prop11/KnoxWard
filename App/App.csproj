@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>KnoxWard</AssemblyName>
+    <RootNamespace>PzMods.Desktop</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Windows starts KnoxWard.dll with Microsoft's signed dotnet.exe. Linux gets one program with everything in it -->
+    <UseAppHost>false</UseAppHost>
+    <UseAppHost Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</UseAppHost>
+    <!-- Some Linux systems don't have the language data .NET looks for -->
+    <InvariantGlobalization Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.1" />
+    <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+</Project>

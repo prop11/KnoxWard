@@ -4,8 +4,10 @@ $ProgressPreference = 'SilentlyContinue'
 $project = $PSScriptRoot
 $dist = Join-Path $project 'dist'
 $app = Join-Path $dist 'KnoxWard'
+# Players only see the launcher and the text files at the top
+$libs = Join-Path $app 'libs'
 $cache = Join-Path $dist 'third-party\ClamAV'
-$thirdParty = Join-Path $app 'third-party\ClamAV'
+$thirdParty = Join-Path $libs 'third-party\ClamAV'
 if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $cache, $thirdParty | Out-Null
 
@@ -40,21 +42,20 @@ $null = Get-OfficialClamAvAsset $sourceName
 @{ version = $version; archive = $zipName; sha256 = $portable.digest.Substring(7); bytes = $portable.size } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $cache 'release.json') -Encoding ascii
 
-& dotnet publish (Join-Path $project 'Windows\Windows.csproj') -c Release --self-contained false `
-    -p:DebugType=none -o $app -v:q
+& dotnet publish (Join-Path $project 'App\App.csproj') -c Release -r win-x64 --self-contained false `
+    -p:DebugType=none -o $libs -v:q
 if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
-& (Join-Path $project 'Guard\build.ps1') -Output (Join-Path $app 'guard')
+& (Join-Path $project 'Guard\build.ps1') -Output (Join-Path $libs 'guard')
 
 # An unsigned KnoxWard.exe gets flagged by antivirus, so Microsoft's signed dotnet.exe starts KnoxWard.dll instead
 $dotnet = Split-Path (Get-Command dotnet).Source
-$runtime = Join-Path $app 'runtime'
-$frameworks = 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App'
-$runtimeVersion = Get-ChildItem -LiteralPath (Join-Path $dotnet 'shared\Microsoft.WindowsDesktop.App') -Directory |
-    Where-Object { $_.Name -match '^10\.0\.\d+$' -and (Test-Path (Join-Path $dotnet "shared\Microsoft.NETCore.App\$($_.Name)")) `
-        -and (Test-Path (Join-Path $dotnet "host/fxr/$($_.Name)")) } |
+Get-ChildItem -LiteralPath $libs -Filter '*.pdb' | Remove-Item
+$runtime = Join-Path $libs 'runtime'
+$runtimeVersion = Get-ChildItem -LiteralPath (Join-Path $dotnet 'shared\Microsoft.NETCore.App') -Directory |
+    Where-Object { $_.Name -match '^10\.0\.\d+$' -and (Test-Path (Join-Path $dotnet "host/fxr/$($_.Name)")) } |
     Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
-if (-not $runtimeVersion) { throw 'The .NET 10 Desktop Runtime is not installed.' }
-foreach ($part in @("host/fxr/$runtimeVersion") + ($frameworks | ForEach-Object { "shared\$_\$runtimeVersion" })) {
+if (-not $runtimeVersion) { throw 'The .NET 10 Runtime is not installed.' }
+foreach ($part in "host/fxr/$runtimeVersion", "shared\Microsoft.NETCore.App\$runtimeVersion") {
     $target = Join-Path $runtime $part
     New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
     Copy-Item -LiteralPath (Join-Path $dotnet $part) -Destination $target -Recurse
@@ -80,7 +81,7 @@ The portable ZIP is the unmodified upstream Windows binary package, including it
 The matching upstream source archive is included in this folder.
 https://github.com/Cisco-Talos/clamav/releases/tag/clamav-$version
 "@ | Set-Content -LiteralPath (Join-Path $thirdParty 'NOTICE.txt') -Encoding ascii
-Copy-Item -LiteralPath (Join-Path $project 'README.md') -Destination $app -Force
+Copy-Item -LiteralPath (Join-Path $project 'README.md'), (Join-Path $project 'App\Licenses.txt') -Destination $app -Force
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $output = Join-Path $dist 'KnoxWard-Windows-x64.zip'

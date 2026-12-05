@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
@@ -32,7 +33,7 @@ var root = Path.Combine(Path.GetTempPath(), "knoxward-check-" + Guid.NewGuid().T
 Directory.CreateDirectory(root);
 try
 {
-    if (args is ["--sandbox-probe"])
+    if (OperatingSystem.IsWindows() && args is ["--sandbox-probe"])
     {
         var image = Directory.CreateDirectory(Path.Combine(root, "image")).FullName;
         var code = Directory.CreateDirectory(Path.Combine(root, "code")).FullName;
@@ -116,7 +117,7 @@ try
     Directory.CreateDirectory(game);
     File.WriteAllText(Path.Combine(game, "ProjectZomboid64.json"), "{}");
     Directory.CreateDirectory(Path.Combine(game, "jre64", "bin"));
-    File.WriteAllText(Path.Combine(game, "jre64", "bin", "javaw.exe"), "fixture only");
+    File.WriteAllText(Path.Combine(game, "jre64", "bin", OperatingSystem.IsWindows() ? "javaw.exe" : "java"), "fixture only");
     using (var gameJar = ZipFile.Open(Path.Combine(game, "projectzomboid.jar"), ZipArchiveMode.Create))
         gameJar.CreateEntry("stock.txt");
     File.WriteAllText(Path.Combine(apps, "appmanifest_108600.acf"), "\"installdir\" \"ProjectZomboid\"");
@@ -134,6 +135,11 @@ try
     WriteJar(modJar, "first", "", "java/nio/file/Files");
     var found = Discovery.Find(home: home, libraries: [steam]);
     Require(found.Game == game && found.Mods.Count == 2, "Automatic game and mod discovery failed.");
+    var linuxGame = Path.Combine(root, "LinuxGame", "projectzomboid");
+    Directory.CreateDirectory(Path.Combine(linuxGame, "jre64", "bin"));
+    foreach (var name in new[] { "projectzomboid.jar", Path.Combine("jre64", "bin", "java"), Path.Combine("jre64", "bin", "javaw.exe") })
+        File.WriteAllText(Path.Combine(linuxGame, name), "fixture only");
+    Require(Discovery.ReadGame(Path.Combine(root, "LinuxGame")) == linuxGame, "The Linux game folder, one level down, was not found.");
     library.Import(found);
     var profile = library.State.Profiles[0];
     var example = library.State.Entries["steam:1234:Example"];
@@ -201,6 +207,30 @@ try
     Require(File.Exists(Path.Combine(copies, "knoxward-1234", "Contents", "mods", "Example", "42", "Example.jar")), "The pinned version was not put in front of Steam's.");
     Require(Directory.Exists(Path.Combine(copies, "knoxward-local", "Contents", "mods", "LibraryMod")), "A local mod is missing from the profile.");
     Require(!Directory.Exists(Path.Combine(copies, "knoxward-3619862853")), "A Workshop mod Steam already provides was copied.");
+    var normal = Path.Combine(home, "Saves", "Sandbox", "World");
+    var inProfile = Path.Combine(plan.Cache, "Saves");
+    Directory.CreateDirectory(normal);
+    File.WriteAllText(Path.Combine(normal, "map.bin"), "normal");
+    File.WriteAllText(Path.Combine(home, "latestSave.ini"), "World\r\nSandbox\r\n");
+    Directory.CreateDirectory(Path.Combine(inProfile, "Sandbox", "Mine"));
+    profile.ShareSaves = true;
+    GameLaunch.Prepare(library, profile, launchable, home);
+    GameLaunch.Prepare(library, profile, launchable, home);
+    File.WriteAllText(Path.Combine(inProfile, "Sandbox", "World", "map.bin"), "played");
+    Require(File.ReadAllText(Path.Combine(normal, "map.bin")) == "played" && !Directory.Exists(Path.Combine(inProfile, "Sandbox", "Mine"))
+        && File.Exists(Path.Combine(plan.Cache, "latestSave.ini")), "The normal saves were not shared.");
+    profile.Strict = true;
+    ProfileSaves.Apply(library, profile, home);
+    Require(!Directory.Exists(Path.Combine(inProfile, "Sandbox", "World")), "The strict sandbox could reach the normal saves.");
+    profile.Strict = false;
+    ProfileSaves.Apply(library, profile, home);
+    profile.ShareSaves = false;
+    var brought = ProfileSaves.Find(home);
+    Require(ProfileSaves.Import(library, profile, brought, _ => { }, home: home) == 1 && Directory.Exists(Path.Combine(inProfile, "Sandbox", "Mine")),
+        "The profile's own saves did not come back.");
+    File.WriteAllText(Path.Combine(inProfile, "Sandbox", "World", "map.bin"), "separate");
+    Require(ProfileSaves.Import(library, profile, brought, _ => { }, home: home) == 0 && File.ReadAllText(Path.Combine(normal, "map.bin")) == "played"
+        && File.ReadAllText(Path.Combine(inProfile, "Sandbox", "World", "map.bin")) == "separate", "Copied saves were not kept separate.");
     Directory.CreateDirectory(Path.Combine(copies, "my-own-upload"));
     File.WriteAllText(Path.Combine(plan.Cache, "mods", "note.txt"), "player's file");
     profile.Strict = true;
@@ -220,6 +250,7 @@ try
     WriteJar(Path.Combine(game, "PZOptimEngine.jar"), "engine", "Premain-Class: com.pzoptimizer.PZOptimAgent\r\n");
     CreateMod(Path.Combine(workshop, "3787481250", "mods", "MPOptimiser"), "MPOptimizer", "");
     library.Import(Discovery.Find(home: home, libraries: [steam]));
+    File.WriteAllText(Path.Combine(home, "Lua", "pzo_config.json"), $$"""{"fast_load":true,"approved_java_mods":"{{library.JarHashes(update).Single()}}","blocked_java_mods":""}""");
     var optimised = new Profile();
     optimised.Enabled["steam:3787481250:MPOptimizer"] = null;
     var engine = library.Resolve(optimised).Single(entry => entry.Mod.Kind == ModKind.Agent);
@@ -228,11 +259,15 @@ try
     library.Decide(engine, engine.Current!, approve: true);
     var tuned = GameLaunch.Prepare(library, optimised, (await library.Verify(optimised, _ => { })).Versions, home).Arguments;
     var entryPoint = tuned.ToList().IndexOf("com.pzoptimizer.PZOEntrypoint");
-    Require(entryPoint > 0 && tuned[entryPoint - 1].Split(';')[0].EndsWith("PZOptimEngine.jar", StringComparison.Ordinal)
-        && !tuned.Any(argument => argument.StartsWith("-javaagent:", StringComparison.Ordinal)), "PZO was not started from its own entry point.");
+    Require(entryPoint > 0 && tuned[entryPoint - 1].Split(Path.PathSeparator)[0].EndsWith("PZOptimEngine.jar", StringComparison.Ordinal)
+        && tuned.Any(argument => argument.StartsWith("-javaagent:", StringComparison.Ordinal)) != OperatingSystem.IsWindows(), "PZO was not started from its own entry point.");
     Require(tuned.Contains("-Xmx9g") && tuned.Contains("-XX:+UseShenandoahGC") && tuned.Contains("-Dpzo.managed=true")
         && !tuned.Any(argument => argument.Contains("OnError") || argument.Contains("ErrorFile") || argument.StartsWith("-agentlib")),
         "The game's JVM settings were not carried over safely.");
+
+    var answers = JsonNode.Parse(File.ReadAllText(Path.Combine(library.ProfileFolder(optimised), "game", "Lua", "pzo_config.json")))!;
+    Require(answers["approved_java_mods"]!.ToString().Contains(library.JarHashes(first).Single(), StringComparison.Ordinal)
+        && answers["blocked_java_mods"]!.ToString() == library.JarHashes(update).Single() && answers["fast_load"]!.GetValue<bool>(), "PZO was not given the player's answers.");
 
     CreateMod(Path.Combine(home, "mods", "MPOptimiserCopy"), "MPOptimizer", "");
     CreateMod(Path.Combine(home, "mods", "Orphan"), "Orphan", "require=NotInstalled\n");

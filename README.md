@@ -1,6 +1,48 @@
 # KnoxWard
 
-Windows desktop mod manager for Project Zomboid Build 42. To package it from this repository, run `Pack-Windows.ps1` on Windows with the .NET 10 SDK, JDK 25 or newer and Project Zomboid installed. Extract the resulting ZIP and open `KnoxWard.cmd`. The package has no exe of its own: Microsoft's signed .NET runtime is included and starts `KnoxWard.dll`. It also includes the official portable ClamAV release under `third-party/ClamAV`.
+Mod manager for Project Zomboid Build 42 on Windows and Linux. It shows what each Java mod can do and only loads the ones you allow.
+
+## Set up
+
+### 1. Install KnoxWard
+
+Download it from [Releases](https://github.com/prop11/KnoxWard/releases) and extract it to a folder you'll keep, such as `Documents/KnoxWard`. Steam needs to find it there later.
+
+- **Windows:** right-click `KnoxWard-Windows-x64.zip`, choose **Extract All**, then open `KnoxWard.cmd`. If Windows asks whether to run it, choose **Run**.
+- **Linux and Steam Deck:** extract `KnoxWard-Linux-x64.tar.gz`, then open `KnoxWard`. Use the game's Linux version, not Proton.
+
+There is nothing else to install.
+
+### 2. Choose your saves
+
+KnoxWard asks about saves the first time it opens:
+
+- **Keep this profile's saves separate** copies in the saves you tick. The originals stay as they are.
+- **Share saves with the normal game** uses the saves you already have.
+
+### 3. Choose your mods
+
+In **Library**, pick a mod and press **Enable in profile**, or press **Enable all**. If you want Project Zomboid Optimiser and don't have it, press **Install PZO** in the sidebar.
+
+### 4. Add KnoxWard to Steam
+
+This makes Steam's **Play** button start the game with your KnoxWard mods.
+
+1. In KnoxWard, select the profile you want to play and open **Settings**.
+2. Press **Use this profile and copy Steam option**. This copies the text Steam needs.
+3. In Steam, right-click **Project Zomboid** and choose **Properties**.
+4. In **General**, click the **Launch Options** box, delete anything KnoxWard put there before, and paste.
+5. Close the window and press **Play** in Steam.
+
+The first time a Java mod would load, KnoxWard shows what it can do. Choose **Allow** or **Don't load**.
+
+You can skip this step and press **Play** in KnoxWard instead. Steam has to be running.
+
+### Updating, moving or removing KnoxWard
+
+- **Update:** close KnoxWard, delete the files in its folder and extract the new version there. Your profiles and saves are kept elsewhere.
+- **Move:** repeat step 4, because Steam still has the old location.
+- **Go back to the normal game:** clear the **Launch Options** box in Steam.
 
 ## Manage a profile
 
@@ -12,7 +54,7 @@ Windows desktop mod manager for Project Zomboid Build 42. To package it from thi
 4. Press **Play**. Steam has to be running. The first time a Java mod would load, KnoxWard shows what it can do and where, and you choose **Allow** or **Don't load**. The game starts without the mods you turn down and without anything that needs them. An updated Java mod asks again.
 5. **Use previous allowed version** pins an older copy to the profile.
 
-Saves belong to each profile, so the normal game's saves don't show up here.
+KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. **Settings** can change it later, and a profile's own saves come back when you stop sharing.
 
 ## In the game
 
@@ -24,7 +66,7 @@ A mod can merge code into the game's own classes. What that code does counts as 
 
 ## Game settings
 
-Each launch brings in the settings of the normal game: graphics, display, sound, key bindings, controllers, mod options, sandbox presets and PZO's settings. A setting changed inside a profile stays until the same settings file changes in the normal game. Nothing is copied back, and saves, saved servers and other mods' files are not copied.
+Each launch brings in the settings of the normal game: graphics, display, sound, key bindings, controllers, mod options, sandbox presets and PZO's settings. A setting changed inside a profile stays until the same settings file changes in the normal game. Settings are never copied back, and other mods' files are not copied.
 
 ## Project Zomboid Optimiser
 
@@ -34,7 +76,7 @@ Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java
 
 ## Security
 
-- KnoxWard checks the bundled ClamAV archive against the upstream SHA-256, installs it in its private data folder, and uses FreshClam to download malware definitions. First setup needs Internet access for them.
+- KnoxWard checks the official ClamAV package against the upstream SHA-256, installs it in its private data folder, and uses FreshClam to download malware definitions. First setup needs Internet access for them.
 - Mods with only Lua and game files aren't scanned or copied, which keeps setup quick with a long mod list. A mod that contains any Java, program or script file is always checked. **Settings** can turn scanning on for every mod.
 - **Cancel scan** stops the running scan and keeps finished results. The rest are scanned next time. **Pause scans** stops the running scan and the queue. **Resume scans** carries on and keeps finished results. **Allow without antivirus** skips the scan for one exact version, after a warning.
 - Reading a mod's classes finds file access, networking, other programs, native code, environment variables and changes to game code, with the paths and addresses written into it. What a mod works out while running can't be found this way.
@@ -45,16 +87,22 @@ Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java
 
 A profile can use a Windows AppContainer instead (**Settings**). The game then runs from a private copy that can't reach your other files, with networking off by default. Steam and multiplayer don't work in it. The first launch copies the game and can take several minutes.
 
-KnoxWard's data is in `%LOCALAPPDATA%\KnoxWard`.
+KnoxWard's data is in `%LOCALAPPDATA%\KnoxWard` on Windows and `~/.local/share/KnoxWard` on Linux.
 
 ## Build and test
 
 ```powershell
 ./Pack-Windows.ps1
+dotnet run Pack-Linux.cs
 dotnet run --project OfflineChecks/OfflineChecks.csproj
+dotnet run --project UiChecks/UiChecks.csproj
 dotnet run --project OfflineChecks/OfflineChecks.csproj -- --clamav dist/third-party/ClamAV
 dotnet publish OfflineChecks/OfflineChecks.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/offline-checks
 dist/offline-checks/OfflineChecks.exe --sandbox-probe
 ```
 
-The checks build launch plans without starting Project Zomboid. The optional sandbox probe starts only the benign test executable. `dotnet KnoxWard.dll --offline-smoke` uses placeholder entries, and the fixture disables game launching. Set `KNOXWARD_UI_CAPTURE` to a PNG path to check bulk selection, save the window image, and close.
+The checks build launch plans without starting Project Zomboid. The optional sandbox probe starts only the benign test executable. `UiChecks` runs the window without a screen, so nothing opens. Give it a folder to save what each view looks like.
+
+The Windows package has no exe of its own: Microsoft's signed .NET runtime is included and starts `KnoxWard.dll`. The strict sandbox is only on Windows.
+
+`Pack-Windows.ps1` needs the .NET 10 SDK, JDK 25 or newer and Project Zomboid installed. Run it before `Pack-Linux.cs`, which reuses the part that runs inside the game. The window is the same for both systems: `App/MainWindow.axaml`.

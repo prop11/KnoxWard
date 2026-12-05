@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -20,7 +21,7 @@ public static partial class GameLaunch
     {
         var installation = library.State.Game ?? throw new InvalidOperationException("Choose a Project Zomboid installation first.");
         var jar = Path.Combine(installation, "projectzomboid.jar");
-        var java = Path.Combine("jre64", "bin", OperatingSystem.IsWindows() ? "javaw.exe" : "java");
+        var java = Discovery.Java;
         if (!File.Exists(jar) || !File.Exists(Path.Combine(installation, java)))
             throw new InvalidDataException("The selected game is missing its game JAR or bundled Java.");
 
@@ -34,9 +35,12 @@ public static partial class GameLaunch
         var image = profile.Strict ? Path.Combine(library.Root, "game-images", fingerprint) : installation;
         var root = library.ProfileFolder(profile);
         var cache = Path.Combine(root, "game");
+        ProfileSaves.Apply(library, profile, home);
         GameSettings.Import(home ?? Discovery.UserZomboid, cache, Path.Combine(root, "imported-settings.json"));
         var buddyFolder = Path.Combine(cache, "zombiebuddy");
         WriteBuddyRules(library, buddyFolder);
+        if (revisions.Any(revision => Discovery.IsOptimiserEngine(revision.Mod)))
+            WriteOptimiserRules(library, Path.Combine(cache, "Lua", "pzo_config.json"));
         var shared = Path.Combine(cache, "knoxward");
         Disk.WriteText(Path.Combine(shared, "mods.txt"), string.Concat(revisions.SelectMany(revision =>
             library.JarHashes(revision).Select(hash => $"{hash}\t{revision.Mod.Name}\n"))));
@@ -82,6 +86,10 @@ public static partial class GameLaunch
             agents.Insert(0, $"{Path.Combine(code, "KnoxWardGuard.jar")}={shared}");
         }
 
+        // On Windows PZO loads its own agent
+        if (optimiser is not null && !OperatingSystem.IsWindows())
+            agents.Add(optimiser);
+
         var defaultFile = Path.Combine(cache, "mods", "default.txt");
         var existing = File.Exists(defaultFile) ? File.ReadAllText(defaultFile) : "";
         var maps = MapsBlock().Match(existing);
@@ -117,9 +125,18 @@ public static partial class GameLaunch
         foreach (var argument in plan.Arguments)
             info.ArgumentList.Add(argument);
         info.Environment["SteamAppId"] = info.Environment["SteamGameId"] = Discovery.AppId;
+        if (OperatingSystem.IsLinux())
+        {
+            // As in the game's own start script
+            var native = new[] { "linux64", "natives", ".", Path.Combine("jre64", "lib") }.Select(name => Path.GetFullPath(Path.Combine(plan.Image, name)));
+            info.Environment["LD_LIBRARY_PATH"] = string.Join(':', [.. native, .. Existing("LD_LIBRARY_PATH")]);
+            info.Environment["LD_PRELOAD"] = string.Join(':', [.. Existing("LD_PRELOAD"), "libjsig.so"]);
+        }
         foreach (var name in new[] { "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS" })
             info.Environment.Remove(name);
         return Process.Start(info) ?? throw new IOException("Project Zomboid could not be started.");
+
+        static string[] Existing(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? [value] : [];
     }
 
     /// <summary>
@@ -182,6 +199,21 @@ public static partial class GameLaunch
                 mods.Add((JsonNode)row);
             }
         Disk.WriteText(Path.Combine(folder, "mod_approvals.json"), new JsonObject { ["formatVersion"] = 2, ["mods"] = mods }.ToJsonString());
+    }
+
+    /// <summary>PZO loads some mods' Java itself and asks about each file. It gets the answers given here, so it neither asks again nor goes by older ones.</summary>
+    private static void WriteOptimiserRules(Library library, string file)
+    {
+        JsonObject settings;
+        try { settings = File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file)) as JsonObject ?? [] : []; }
+        catch (JsonException) { settings = []; }
+        var allowed = Hashes(VersionDecision.Approved);
+        settings["approved_java_mods"] = string.Join(',', allowed);
+        settings["blocked_java_mods"] = string.Join(',', Hashes(VersionDecision.Denied).Except(allowed));
+        Disk.WriteText(file, settings.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+
+        string[] Hashes(VersionDecision decision) => library.State.Entries.Values.SelectMany(entry => entry.Revisions.Values)
+            .Where(revision => revision.Mod.Package && revision.Decision == decision).SelectMany(library.JarHashes).Distinct().ToArray();
     }
 
     private static void RemoveOldCode(string folder)
@@ -252,7 +284,8 @@ public static partial class GameLaunch
     // Memory and garbage collector settings from the game's own launch file. Anything that names a file or a command stays out.
     private static IEnumerable<string> JvmTuning(string installation)
     {
-        var path = Path.Combine(installation, "ProjectZomboid64.json");
+        var path = new[] { installation, Path.Combine(installation, "..") }.Select(folder => Path.Combine(folder, "ProjectZomboid64.json"))
+            .FirstOrDefault(File.Exists) ?? "";
         try
         {
             var settings = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null;

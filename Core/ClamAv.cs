@@ -1,17 +1,21 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace PzMods;
 
-public sealed class ClamAv(string root, string? bundleFolder = null, string? scannerPath = null, string? databasePath = null) : IAntivirus
+public sealed partial class ClamAv(string root, string? bundleFolder = null, string? scannerPath = null, string? databasePath = null) : IAntivirus
 {
     private const string ReleaseEndpoint = "https://api.github.com/repos/Cisco-Talos/clamav/releases/latest";
     private const string ReleaseOrigin = "https://github.com/Cisco-Talos/clamav/releases/download/";
+    private static readonly string Scanner = OperatingSystem.IsWindows() ? "clamscan.exe" : "clamscan";
+    private static readonly string Updater = OperatingSystem.IsWindows() ? "freshclam.exe" : "freshclam";
     internal static readonly HttpClient Http = CreateClient();
     private readonly SemaphoreSlim setupLock = new(1, 1);
     private readonly string bundled = bundleFolder ?? Path.Combine(AppContext.BaseDirectory, "third-party", "ClamAV");
@@ -33,7 +37,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
                 return;
             if (setupError is not null && retrySetup > now)
                 throw new InvalidOperationException(setupError);
-            if (scannerPath is not null || !OperatingSystem.IsWindows())
+            if (scannerPath is not null || OperatingSystem.IsMacOS())
             {
                 readyScanner = scannerPath ?? FindNativeScanner();
                 nextCheck = now.AddHours(12);
@@ -63,7 +67,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
                     if (current is null || IsNewer(latest.Version, installed!.Version))
                     {
                         progress($"Downloading ClamAV {latest.Version}");
-                        var download = Path.Combine(root, "download-" + Guid.NewGuid().ToString("N") + ".zip");
+                        var download = Path.Combine(root, "download-" + Guid.NewGuid().ToString("N") + Path.GetExtension(latest.Archive));
                         try
                         {
                             await Download(latest, download, cancellationToken).ConfigureAwait(false);
@@ -102,7 +106,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         List<string> options = ["--recursive=yes", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--infected",
             // The stock limits stop at 100 MB, which large mods go past once unpacked
             "--max-filesize=2000M", "--max-scansize=4000M", "--max-scantime=600000"];
-        if (OperatingSystem.IsWindows() || databasePath is not null)
+        if (!OperatingSystem.IsMacOS() || databasePath is not null)
             options.Add($"--database={database}");
         options.Add(Path.GetFullPath(directory));
         var report = await Run(readyScanner!, options, TimeSpan.FromMinutes(15), cancellationToken).ConfigureAwait(false);
@@ -123,7 +127,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         var config = Path.Combine(root, "freshclam.conf");
         Disk.WriteText(config, "DatabaseMirror database.clamav.net\nTestDatabases yes\nConnectTimeout 15\nReceiveTimeout 90\n");
         progress($"Updating ClamAV {version} malware definitions");
-        var updater = Path.Combine(Path.GetDirectoryName(scanner)!, "freshclam.exe");
+        var updater = Path.Combine(Path.GetDirectoryName(scanner)!, Updater);
         var report = await Run(updater, [$"--config-file={config}", $"--datadir={database}"], TimeSpan.FromMinutes(8), cancellationToken).ConfigureAwait(false);
         if (report.ExitCode == 0 && HasDefinitions())
         {
@@ -148,7 +152,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         var folder = Path.Combine(root, "engine-" + installed.Version);
         var scanner = Path.GetFullPath(Path.Combine(folder, installed.Scanner));
         return Under(folder, scanner) && File.Exists(scanner)
-            && File.Exists(Path.Combine(Path.GetDirectoryName(scanner)!, "freshclam.exe")) ? scanner : null;
+            && File.Exists(Path.Combine(Path.GetDirectoryName(scanner)!, Updater)) ? scanner : null;
     }
 
     private async Task<InstalledRelease> Install(ClamRelease release, string archive, Action<string> progress, CancellationToken cancellationToken)
@@ -158,7 +162,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         {
             if (input.Length != release.Bytes || !Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false))
                     .Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The ClamAV portable ZIP does not match its upstream SHA-256 and size.");
+                throw new InvalidDataException("The ClamAV package does not match its upstream SHA-256 and size.");
         }
         var target = Path.Combine(root, "engine-" + release.Version);
         var incoming = Path.Combine(root, "incoming-" + Guid.NewGuid().ToString("N"));
@@ -166,29 +170,13 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         try
         {
             progress($"Installing ClamAV {release.Version}");
-            using var zip = ZipFile.OpenRead(archive);
-            long expanded = 0;
-            foreach (var entry in zip.Entries)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if ((expanded += entry.Length) > 3L * 1024 * 1024 * 1024)
-                    throw new InvalidDataException("The ClamAV archive exceeds the installation size limit.");
-                var path = Path.GetFullPath(Path.Combine(incoming, entry.FullName));
-                if (!Under(incoming, path))
-                    throw new InvalidDataException("The ClamAV archive contains a file outside its installation folder.");
-                if (entry.Name.Length == 0)
-                {
-                    Directory.CreateDirectory(path);
-                    continue;
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await using var source = entry.Open();
-                await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-                await source.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
-            }
-            var scanner = Directory.EnumerateFiles(incoming, "clamscan.exe", SearchOption.AllDirectories)
-                .SingleOrDefault(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "freshclam.exe")))
-                ?? throw new InvalidDataException("The release does not contain both clamscan.exe and freshclam.exe.");
+            if (archive.EndsWith(".deb", StringComparison.Ordinal))
+                ExtractLinux(archive, incoming, cancellationToken);
+            else
+                await ExtractWindows(archive, incoming, cancellationToken).ConfigureAwait(false);
+            var scanner = Directory.EnumerateFiles(incoming, Scanner, SearchOption.AllDirectories)
+                .SingleOrDefault(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, Updater)))
+                ?? throw new InvalidDataException("The ClamAV release does not contain both the scanner and its updater.");
             var relative = Path.GetRelativePath(incoming, scanner);
             if (Directory.Exists(target))
                 Directory.Move(target, target + "-old-" + Guid.NewGuid().ToString("N"));
@@ -211,6 +199,81 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
                 Directory.Delete(incoming, true);
         }
     }
+
+    private static async Task ExtractWindows(string archive, string incoming, CancellationToken cancellationToken)
+    {
+        using var zip = ZipFile.OpenRead(archive);
+        long expanded = 0;
+        foreach (var entry in zip.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((expanded += entry.Length) > 3L * 1024 * 1024 * 1024)
+                throw new InvalidDataException("The ClamAV archive exceeds the installation size limit.");
+            var path = Path.GetFullPath(Path.Combine(incoming, entry.FullName));
+            if (!Under(incoming, path))
+                throw new InvalidDataException("The ClamAV archive contains a file outside its installation folder.");
+            if (entry.Name.Length == 0)
+            {
+                Directory.CreateDirectory(path);
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using var source = entry.Open();
+            await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            await source.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Takes the scanner, its libraries and certificates out of the Debian package, so it needs no installing and works on any distribution.</summary>
+    internal static void ExtractLinux(string archive, string incoming, CancellationToken cancellationToken)
+    {
+        using var file = File.OpenRead(archive);
+        // A .deb is an ar archive: a magic line, then members with a 60 byte header each, padded to even lengths
+        file.Position = 8;
+        var header = new byte[60];
+        var links = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) == header.Length)
+        {
+            var name = Encoding.ASCII.GetString(header, 0, 16).TrimEnd(' ', '/');
+            var size = long.Parse(Encoding.ASCII.GetString(header, 48, 10), System.Globalization.CultureInfo.InvariantCulture);
+            if (name != "data.tar.gz")
+            {
+                file.Position += size + (size & 1);
+                continue;
+            }
+            using var tar = new TarReader(new GZipStream(file, CompressionMode.Decompress));
+            while (tar.GetNextEntry() is { } entry)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (LinuxFile().Match(entry.Name) is not { Success: true } match)
+                    continue;
+                var target = Path.Combine(incoming, match.Groups[1].Value);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (entry.EntryType == TarEntryType.SymbolicLink)
+                    links[target] = Path.Combine(Path.GetDirectoryName(target)!, Path.GetFileName(entry.LinkName));
+                else if (entry.DataStream is { } content)
+                {
+                    using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
+                        content.CopyTo(output);
+                    if (!OperatingSystem.IsWindows())
+                        File.SetUnixFileMode(target, entry.Mode);
+                }
+            }
+            // Programs look for a library by its short name
+            foreach (var (link, first) in links)
+            {
+                var source = first;
+                while (links.TryGetValue(source, out var next))
+                    source = next;
+                File.Copy(source, link);
+            }
+            return;
+        }
+        throw new InvalidDataException("The ClamAV package has no program files.");
+    }
+
+    [GeneratedRegex(@"^\./usr/local/((?:bin/(?:clamscan|freshclam)|lib/lib\w+\.so\.\d+(?:\.\d+\.\d+)?|etc/certs/\w+\.crt))$")]
+    private static partial Regex LinuxFile();
 
     private static async Task<ClamRelease> Latest(CancellationToken cancellationToken)
     {
@@ -262,7 +325,9 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
             throw new InvalidDataException("Invalid ClamAV portable release metadata.");
     }
 
-    private static string ArchiveName(string version) => $"clamav-{version}.win.{RuntimeInformation.ProcessArchitecture switch
+    private static string ArchiveName(string version) => OperatingSystem.IsLinux()
+        ? $"clamav-{version}.linux.{(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "aarch64" : "x86_64")}.deb"
+        : $"clamav-{version}.win.{RuntimeInformation.ProcessArchitecture switch
     {
         Architecture.Arm64 => "arm64",
         Architecture.X64 => "x64",
@@ -284,6 +349,13 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
         using var process = new Process { StartInfo = new(executable) { UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(executable)!, RedirectStandardOutput = true, RedirectStandardError = true } };
         process.StartInfo.Environment["LC_ALL"] = "C";
+        // The Linux package expects to be in /usr/local
+        var package = Path.GetDirectoryName(Path.GetDirectoryName(executable)) ?? "";
+        if (File.Exists(Path.Combine(package, "etc", "certs", "clamav.crt")))
+        {
+            process.StartInfo.Environment["LD_LIBRARY_PATH"] = Path.Combine(package, "lib");
+            process.StartInfo.Environment["CVD_CERTS_DIR"] = Path.Combine(package, "etc", "certs");
+        }
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
         process.Start();

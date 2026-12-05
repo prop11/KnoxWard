@@ -129,6 +129,8 @@ public sealed class Profile
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "Default";
     public bool Strict { get; set; }
+    /// <summary>Null until the player has been asked.</summary>
+    public bool? ShareSaves { get; set; }
     public bool Internet { get; set; }
     public Dictionary<string, string?> Enabled { get; init; } = [];
 }

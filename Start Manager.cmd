@@ -1,6 +1,6 @@
 @echo off
-set "app=%~dp0"
-if not exist "%app%KnoxWard.dll" set "app=%~dp0dist\KnoxWard\"
+set "app=%~dp0libs\"
+if not exist "%app%KnoxWard.dll" set "app=%~dp0dist\KnoxWard\libs\"
 if not exist "%app%runtime\dotnet.exe" (
     echo Extract the whole KnoxWard ZIP first, then open KnoxWard.cmd from the extracted folder.
     pause

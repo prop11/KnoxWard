@@ -1,0 +1,27 @@
+name: Linux checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet run --project OfflineChecks/OfflineChecks.csproj
+      - run: mkdir pictures && dotnet run --project UiChecks/UiChecks.csproj -- pictures
+      - run: dotnet run --project OfflineChecks/OfflineChecks.csproj -- --clamav none
+      - name: Start the released program
+        run: |
+          dotnet publish App/App.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
+          sudo apt-get update -q && sudo apt-get install -yq xvfb libx11-6 libice6 libsm6 libfontconfig1
+          status=0; timeout 20 xvfb-run -a out/KnoxWard || status=$?
+          # Still running after 20 seconds is what we want
+          test "$status" = 124
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures

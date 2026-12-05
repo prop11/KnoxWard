@@ -1,0 +1,226 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+
+namespace PzMods.Desktop;
+
+internal class EditDialog : Window
+{
+    private readonly StackPanel panel = new();
+    private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+
+    internal EditDialog(Window owner, string title, string prompt)
+    {
+        Title = title;
+        Icon = owner.Icon;
+        ShowInTaskbar = false;
+        Width = 479;
+        MaxHeight = 620;
+        CanResize = false;
+        SizeToContent = SizeToContent.Height;
+        FontFamily = owner.FontFamily;
+        FontSize = 14;
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = (IBrush)this.FindResource("Surface")!;
+        Foreground = (IBrush)this.FindResource("Ink")!;
+        var layout = new DockPanel { Margin = new Thickness(20) };
+        DockPanel.SetDock(actions, Dock.Bottom);
+        layout.Children.Add(actions);
+        layout.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = layout;
+        Add(new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.Bold });
+        if (prompt.Length != 0)
+            Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap });
+    }
+
+    internal void Add(Control element)
+    {
+        element.Margin = new Thickness(0, 0, 0, 12);
+        panel.Children.Add(element);
+    }
+
+    protected void Buttons(string yes, bool cancel, bool confirmByDefault = true, string no = "Cancel")
+    {
+        if (cancel)
+        {
+            var refuse = new Button { Content = no, IsCancel = true, IsDefault = !confirmByDefault, Margin = new Thickness(0, 0, 8, 0) };
+            refuse.Click += (_, _) => Close(false);
+            actions.Children.Add(refuse);
+        }
+        var okay = new Button { Content = yes, IsDefault = confirmByDefault, Classes = { "Primary" } };
+        okay.Click += (_, _) => Close(true);
+        actions.Children.Add(okay);
+    }
+
+    internal static Task<bool> Confirm(Window owner, string title, string prompt, string action, bool cancel = true, bool confirmByDefault = true,
+        string no = "Cancel")
+    {
+        var dialog = new EditDialog(owner, title, prompt);
+        dialog.Buttons(action, cancel, confirmByDefault, no);
+        return dialog.ShowDialog<bool>(owner);
+    }
+
+    internal static async Task<string?> Ask(Window owner, string title, string prompt)
+    {
+        var dialog = new EditDialog(owner, title, prompt);
+        var input = new TextBox { MaxLength = 60 };
+        dialog.Add(input);
+        dialog.Buttons("Create profile", true);
+        dialog.Opened += (_, _) => input.Focus();
+        return await dialog.ShowDialog<bool>(owner) ? input.Text : null;
+    }
+}
+
+internal sealed class SavesWindow : EditDialog
+{
+    private readonly RadioButton share;
+    private readonly StackPanel list = new();
+    public bool Share => share.IsChecked == true;
+    public SaveGame[] Chosen => Share ? [] : list.Children.OfType<CheckBox>().Where(box => box.IsChecked == true).Select(box => (SaveGame)box.Tag!).ToArray();
+
+    internal SavesWindow(Window owner, Profile profile, IReadOnlyList<SaveGame> saves)
+        : base(owner, $"Saves for {profile.Name}", "")
+    {
+        var separate = new RadioButton { Content = "Keep this profile's saves separate", FontWeight = FontWeight.SemiBold, IsChecked = profile.ShareSaves != true || profile.Strict };
+        Add(separate);
+        var copy = new StackPanel { Margin = new Thickness(25, 0, 0, 0) };
+        copy.Children.Add(new TextBlock { Text = "Tick the saves to copy in. The originals stay as they are.", Classes = { "Quiet" }, TextWrapping = TextWrapping.Wrap });
+        foreach (var save in saves)
+            list.Children.Add(new CheckBox
+            {
+                Tag = save, Margin = new Thickness(0, 4, 0, 4), IsChecked = profile.ShareSaves is null && save == saves[0],
+                Content = new TextBlock { Text = $"{save.Name}   {save.Mode}, {save.Played:d MMM yyyy}", TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 360 }
+            });
+        copy.Children.Add(new ScrollViewer { Content = list, MaxHeight = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 7, 0, 7) });
+        var all = new Button { Content = "Select all", HorizontalAlignment = HorizontalAlignment.Left };
+        all.Click += (_, _) =>
+        {
+            foreach (var box in list.Children.OfType<CheckBox>())
+                box.IsChecked = true;
+        };
+        copy.Children.Add(all);
+        var holder = new ContentControl { Content = copy, Focusable = false };
+        Add(holder);
+
+        share = new RadioButton { Content = "Share saves with the normal game", FontWeight = FontWeight.SemiBold, IsChecked = !separate.IsChecked, IsEnabled = !profile.Strict };
+        Add(share);
+        Add(new TextBlock
+        {
+            Text = profile.Strict ? "Not available in the strict sandbox." : "Every profile that shares sees the same saves, including hosted games. Playing one with different mods can break it.",
+            Classes = { "Quiet" }, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(25, 0, 0, 0)
+        });
+        Update();
+        separate.IsCheckedChanged += (_, _) => Update();
+        Buttons("Continue", cancel: false);
+
+        void Update() => holder.IsVisible = !Share && saves.Count != 0;
+    }
+}
+
+internal sealed class SettingsWindow : EditDialog
+{
+    public bool ChooseSaves { get; private set; }
+    public bool Rescan { get; private set; }
+
+    internal SettingsWindow(Window owner, Library library, Profile profile)
+        : base(owner, "Installation settings", "")
+    {
+        var game = new TextBlock { Text = library.State.Game ?? "No game installation detected", TextWrapping = TextWrapping.Wrap };
+        Add(game);
+        var choose = new Button { Content = "Choose game folder" };
+        choose.Click += async (_, _) =>
+        {
+            var picked = await StorageProvider.OpenFolderPickerAsync(new() { Title = "Project Zomboid installation" });
+            if (picked.FirstOrDefault()?.TryGetLocalPath() is not { } folder)
+                return;
+            if (Discovery.ReadGame(folder) is not { } found)
+            {
+                game.Text = "Choose the folder that holds projectzomboid.jar and the game's own Java.";
+                return;
+            }
+            library.State.Game = found;
+            library.Save();
+            game.Text = found;
+            Rescan = true;
+        };
+        Add(choose);
+
+        var skipLua = new CheckBox { Content = "Don't scan mods that only contain Lua and game files", IsChecked = library.State.SkipLuaMods };
+        skipLua.Click += (_, _) =>
+        {
+            library.State.SkipLuaMods = skipLua.IsChecked == true;
+            library.Save();
+            Rescan |= !library.State.SkipLuaMods;
+        };
+        Add(skipLua);
+
+        var saves = new Button { Content = $"Choose saves for {profile.Name}" };
+        saves.Click += (_, _) =>
+        {
+            ChooseSaves = true;
+            Close();
+        };
+        Add(saves);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Add(new TextBlock { Text = $"Strict sandbox for {profile.Name}", FontWeight = FontWeight.SemiBold });
+            Add(new TextBlock { Text = "Runs a private copy of the game that can't reach your other files. Steam and multiplayer don't work in it, so it is for single-player.", TextWrapping = TextWrapping.Wrap });
+            var strict = new CheckBox { Content = "Use the strict sandbox", IsChecked = profile.Strict };
+            Add(strict);
+            var network = new CheckBox { Content = "Allow outbound Internet in the sandbox", IsChecked = profile.Internet, IsEnabled = profile.Strict };
+            strict.Click += (_, _) =>
+            {
+                profile.Strict = network.IsEnabled = strict.IsChecked == true;
+                library.Save();
+            };
+            network.Click += async (_, _) =>
+            {
+                if (network.IsChecked == true && !await Confirm(this, "Allow outbound Internet?", "Every enabled mod in this profile will be able to make outbound Internet connections.", "Allow Internet"))
+                    network.IsChecked = false;
+                profile.Internet = network.IsChecked == true;
+                library.Save();
+            };
+            Add(network);
+        }
+
+        Add(new TextBlock { Text = "Steam Play shortcut", FontWeight = FontWeight.SemiBold });
+        var steamStatus = new TextBlock { Text = SteamStatus(), TextWrapping = TextWrapping.Wrap };
+        Add(steamStatus);
+        var enableSteam = new Button { Content = "Use this profile and copy Steam option" };
+        enableSteam.Click += async (_, _) =>
+        {
+            if (Environment.ProcessPath is not { } host)
+                return;
+            library.State.SteamProfile = profile.Id;
+            library.Save();
+            var app = Path.Combine(AppContext.BaseDirectory, "KnoxWard.dll");
+            // The Linux build is one program, with no separate KnoxWard.dll
+            var start = File.Exists(app) ? $"\"{host}\" \"{app}\"" : $"\"{host}\"";
+            if (Clipboard is { } clipboard)
+                await clipboard.SetTextAsync(start + " --steam-launch %command%");
+            steamStatus.Text = "Copied. Paste into Steam > Project Zomboid > Properties > Launch Options.";
+        };
+        Add(enableSteam);
+        var clear = new Button { Content = "Disable Steam shortcut" };
+        clear.Click += (_, _) =>
+        {
+            library.State.SteamProfile = null;
+            library.Save();
+            steamStatus.Text = "Shortcut disabled. Remove the copied option in Steam to restore stock Play.";
+        };
+        Add(clear);
+        var close = new Button { Content = "Done", Classes = { "Primary" }, IsDefault = true };
+        close.Click += (_, _) => Close();
+        Add(close);
+
+        string SteamStatus() => library.State.SteamProfile is { } id
+            ? $"Linked to {library.State.Profiles.FirstOrDefault(item => item.Id == id)?.Name ?? "a profile"}." : "Disabled";
+    }
+}

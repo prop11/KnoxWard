@@ -3,8 +3,8 @@ using System.Security.Cryptography;
 namespace PzMods;
 
 /// <summary>
-/// Brings the player's own game settings into a profile. Only these files are shared: the rest of the Zomboid folder
-/// holds saves, saved servers and other mods' data, which sandboxed mods have no business reading.
+/// Brings the player's own game settings into a profile. Only these files are copied: the rest of the Zomboid folder
+/// holds saves, which ProfileSaves looks after, and other mods' data, which sandboxed mods have no business reading.
 /// </summary>
 internal static class GameSettings
 {
