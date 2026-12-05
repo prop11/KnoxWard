@@ -1,0 +1,57 @@
+name: Check release
+# Opens the files of a release, draft or public, on Windows and Linux
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+permissions:
+  contents: write # drafts are hidden from read-only access
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          gh release download "${{ inputs.tag }}" -p '*Windows*.zip'
+          Expand-Archive (Get-Item *.zip) KnoxWard
+          cmd /c KnoxWard\KnoxWard.cmd
+          $window = $null
+          for ($i = 0; $i -lt 60 -and -not $window; $i++) {
+            Start-Sleep 1
+            $window = Get-Process dotnet -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'KnoxWard'
+          }
+          Start-Sleep 5
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$PWD\windows.png")
+          if (-not $window) { throw 'KnoxWard did not open.' }
+          Add-Type '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr w);' -Name Win -Namespace Native
+          $window.Refresh()
+          "In front: $([Native.Win]::GetForegroundWindow() -eq $window.MainWindowHandle)  Minimised: $([Native.Win]::IsIconic($window.MainWindowHandle))"
+          [void]$window.CloseMainWindow()
+          if (-not $window.WaitForExit(20000)) { throw 'KnoxWard did not close.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: windows.png }
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          gh release download "${{ inputs.tag }}" -p '*Linux*.tar.gz'
+          tar xzf ./*.tar.gz
+          sudo apt-get update -q && sudo apt-get install -yq xvfb imagemagick x11-apps
+          cat > open.sh <<'EOF'
+          KnoxWard/KnoxWard & sleep 15
+          xwd -root -silent | convert xwd:- linux.png
+          kill -0 $!
+          EOF
+          xvfb-run -a -s '-screen 0 1440x900x24' bash open.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: linux.png }
