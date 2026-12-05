@@ -56,7 +56,7 @@
           <ListBox.ItemTemplate><DataTemplate>
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="2,4">
               <TextBlock Text="&#xE77B;" Width="26" Classes="IconText" Foreground="{StaticResource Blue}"/>
-              <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+              <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
               <Button Grid.Column="2" Click="ShowProfileSettings" Classes="TextButton" Padding="5,1" Margin="4,-3,0,-3" ToolTip.Tip="Profile settings" AutomationProperties.Name="Profile settings"
                       IsVisible="{Binding $parent[ListBoxItem].IsSelected}">
                 <TextBlock Text="&#xE713;" Classes="IconText" FontSize="13"/>
@@ -218,6 +218,12 @@
                     <TextBlock Text="Missing dependency" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold"/>
                   </StackPanel>
                   <TextBlock x:Name="MissingText" TextWrapping="Wrap" FontSize="12"/>
+                </StackPanel>
+              </Border>
+              <Border x:Name="NoteCard" Background="{StaticResource AttentionSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0" IsVisible="False">
+                <StackPanel>
+                  <TextBlock x:Name="NoteTitle" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
+                  <TextBlock x:Name="NoteText" TextWrapping="Wrap" FontSize="12"/>
                 </StackPanel>
               </Border>
               <Border x:Name="ReviewCard" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">

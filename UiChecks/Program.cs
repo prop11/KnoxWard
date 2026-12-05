@@ -104,6 +104,12 @@ try
         new(ConflictKind.Files, "fixture-patch", "fixture-map", ["media/maps/knox/0_0.lotheader", "media/textures/road.png"], "Boots patch replaces 2 files of Knox County map pack. No clear patch here, so your order stays and Boots patch wins. Drag to change it.", true, false),
         new(ConflictKind.Incompatible, "fixture-view", "fixture-limbs", ["item Base.Pistol"], "Project Real Limbs and Viewpoint come from the same Workshop item and change the same things, so they may be two versions of one mod. If its Workshop page says to pick one, keep only that one on.", false, false),
         new(ConflictKind.Lua, "fixture-limbs", "fixture-buddy", ["ISHotbar.refresh"], "Both change ISHotbar.refresh in Lua, and the later one wins. Project Real Limbs builds on ISHotbar.refresh instead of replacing it, so it goes after ZombieBuddy to keep both.", true, true)];
+    Save(new ErrorsWindow(window, profile, [new("fixture-limbs", "Project Real Limbs", 34, "java.lang.RuntimeException: attempted index: limb of non-table: null"),
+        new("fixture-map", "Knox County map pack", 2, "Object tried to call nil in LoadGridsquare")]), "errors");
+    var buddy = library.State.Entries["fixture-buddy"].Mod;
+    Save(new VersionsWindow(window, buddy, buddy with { Key = "fixture-buddy-extended", Name = "ZombieBuddy Extended" }), "versions");
+    profile.Rules.Add("fixture-limbs|fixture-buddy");
+    Save(new ProfileWindow(window, library, profile), "profile-rules");
     var conflictsView = new ConflictsWindow(window, library, sample);
     Save(conflictsView, "conflicts");
     Require(conflictsView.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Needs a look  (1)")

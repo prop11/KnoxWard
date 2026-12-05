@@ -16,7 +16,8 @@ public sealed record Mod(string Key, string Name, string Source, string ModId, s
     public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
 }
 
-public sealed record DiscoveryResult(string? Game, IReadOnlyList<Mod> Mods);
+/// <summary>OldMods are mods with only a Build 41 layout, which Build 42 doesn't list at all.</summary>
+public sealed record DiscoveryResult(string? Game, IReadOnlyList<Mod> Mods, IReadOnlyList<string>? OldMods = null);
 
 public static class Discovery
 {
@@ -29,6 +30,8 @@ public static class Discovery
     private static readonly HashSet<string> CodeFiles = new([".jar", ".class", ".zip", ".7z", ".rar", ".exe", ".dll", ".so", ".dylib", ".jnilib",
         ".bat", ".cmd", ".com", ".scr", ".msi", ".ps1", ".vbs", ".lnk", ".sh", ".command"], StringComparer.OrdinalIgnoreCase);
     public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
+    /// <summary>The installed game's build, once a game log has named it. Version folders newer than it are skipped, as the game does.</summary>
+    public static string? Build { get; set; }
 
     public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
     {
@@ -36,6 +39,7 @@ public static class Discovery
         libraries ??= SteamLibraries();
         game ??= FindGame(libraries);
         var mods = new Dictionary<string, Mod>(StringComparer.OrdinalIgnoreCase);
+        var old = new List<string>();
         foreach (var library in libraries)
         {
             var content = Path.Combine(library, "steamapps", "workshop", "content", AppId);
@@ -56,7 +60,7 @@ public static class Discovery
                 catch (UnauthorizedAccessException) { }
             }
         }
-        return new(game, mods.Values.OrderBy(mod => mod.Name, StringComparer.OrdinalIgnoreCase).ToArray());
+        return new(game, mods.Values.OrderBy(mod => mod.Name, StringComparer.OrdinalIgnoreCase).ToArray(), old.Distinct().Order().ToArray());
 
         void Collect(string root, string? item = null)
         {
@@ -69,6 +73,8 @@ public static class Discovery
                     var mod = ReadPackage(folder, item);
                     if (mod is not null)
                         mods.TryAdd(mod.Key, mod);
+                    else if (File.Exists(Path.Combine(folder, "mod.info")))
+                        old.Add(ReadInfo(Path.Combine(folder, "mod.info")).GetValueOrDefault("name", Path.GetFileName(folder)));
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -152,15 +158,19 @@ public static class Discovery
         .Prepend(Path.Combine(root, "common")).Select(path => Path.Combine(path, "mod.info")).Where(File.Exists);
 
     /// <summary>The folders the game takes a mod's files from, in the order it reads them: common, then the newest 42 folder.</summary>
-    internal static string[] ContentFolders(string root)
+    public static string[] ContentFolders(string root)
     {
         string[] folders = [.. new[] { Path.Combine(root, "common") }.Where(Directory.Exists).Concat(VersionFolders(root).Take(1))];
         return folders.Length == 0 ? [root] : folders;
     }
 
+    // The game only counts major and minor in a folder name
     private static IEnumerable<string> VersionFolders(string root) => Directories(root)
-        .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))
-        .OrderByDescending(path => Version.Parse(Path.GetFileName(path).Contains('.') ? Path.GetFileName(path) : "42.0"));
+        .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$") && (GameBuild.Parse(Build) is not { } game || FolderBuild(path) <= game))
+        .OrderByDescending(FolderBuild);
+
+    private static int FolderBuild(string path) => Path.GetFileName(path).Split('.') is var parts && parts.Length >= 2
+        ? int.Parse(parts[0]) * 1_000_000 + Math.Min(999, int.Parse(parts[1])) * 1000 : int.Parse(parts[0]) * 1_000_000;
 
     internal static Dictionary<string, string> ReadInfo(string path)
     {

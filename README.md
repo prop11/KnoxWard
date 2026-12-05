@@ -70,6 +70,20 @@ The first sort reads what your enabled mods change, which takes a few seconds wi
 
 **Conflicts** lists mods that change the same things and which one wins: the ones worth a look, the ones load order can't fix, and the ones Autosort sorted out. Load order can't fix two mods that define the same item or recipe in differently named script files (the game reads those by file name), mods that say they don't work together, or two versions of one mod from the same Workshop item, such as an original and an extended edition. For those, turn one off.
 
+Each conflict has buttons. **Keep ... winning** and **Let ... win** set a rule that Autosort always keeps, and **It's fine** moves the conflict to Sorted out. Your rules are listed in the profile's settings (the gear next to its name), where you can remove them.
+
+When you turn on two mods from the same Workshop item that look like versions of one mod, KnoxWard asks which one to use. A mod enabled twice, for example once from the Workshop and once from your own mods folder, shows up in Conflicts too, since the game only loads one of them.
+
+### Problems KnoxWard spots for you
+
+- **Errors in your last session:** when the game closes, KnoxWard reads its log and shows which mods caused errors, with the first error from each, and lets you turn them off. It only opens on its own when a mod is new to that list. Mods that had errors also get a badge in the library.
+- **Wrong game build:** a mod whose versionMin or versionMax doesn't fit your game build gets a "Wrong game build" badge. The game skips those mods without telling you. KnoxWard reads your build from the game's log, so it knows it after you've played once.
+- **Build 41 only:** mods with only the old Build 41 layout don't show up in Build 42 at all. KnoxWard lists them when it finds your mods.
+
+### Share a mod list
+
+In a profile's settings, **Copy list** and **Save to file** give the profile's mods in the Mods= and WorkshopItems= form a dedicated server's settings use, so the list also works for a server. **Import from file** or **Import from clipboard** reads such a list, or a server's settings file, and gives the profile those mods in that order. It offers to open the Workshop pages of any mods you don't have yet.
+
 Zomboid saves keep their own mod list. If your last save doesn't use a mod you enabled, KnoxWard offers to add it when you press **Play**. It never takes mods out of a save.
 
 A mod always loads after the ones it needs. Your order also applies to saves the profile already has, without changing which mods they use. Saves shared with the normal game keep their own order.

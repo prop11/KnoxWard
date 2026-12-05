@@ -49,10 +49,27 @@ public static partial class ModIndexes
         });
     }
 
+    /// <summary>Removes what was saved for mods that are no longer installed.</summary>
+    public static void Prune(string cache, IEnumerable<Mod> installed)
+    {
+        if (!Directory.Exists(cache))
+            return;
+        var keep = installed.Select(Store).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Directory.EnumerateFiles(cache, "*.json").Where(file => !keep.Contains(Path.GetFileName(file))).ToArray())
+        {
+            try { File.Delete(file); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+
+        string Store(Mod mod) => Path.Combine(cache, Name(mod));
+    }
+
+    private static string Name(Mod mod) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mod.Key)))[..24] + ".json";
+
     internal static ModIndex Read(string cache, Mod mod)
     {
         var files = List(mod.Source, out var stamp);
-        var store = Path.Combine(cache, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mod.Key)))[..24] + ".json");
+        var store = Path.Combine(cache, Name(mod));
         ModIndex? saved = null;
         try { saved = Disk.Read<ModIndex?>(store, null); }
         catch (System.Text.Json.JsonException) { }

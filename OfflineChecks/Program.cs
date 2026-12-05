@@ -452,6 +452,80 @@ try
         ModIndexes.Build(cache, clashMods, _ => { }, CancellationToken.None);
         Require(ModIndexes.Known(clashMods.Single(mod => mod.ModId == "Holster"))!.Lua.Any(definition => definition.Name == "GunMenu.close"), "A changed mod was not read again.");
 
+        // Your own rules beat Autosort, and conflicts marked as fine count as sorted out
+        var packKey = ClashKey("BigPack");
+        var retextureKey = ClashKey("Retexture");
+        LoadOrder.AddRule(clashLibrary, clashing, packKey, retextureKey);
+        LoadOrder.Sort(clashLibrary, clashing);
+        placed = LoadOrder.Current(clashLibrary, clashing).Select(entry => entry.Mod.ModId).ToList();
+        Require(placed.IndexOf("BigPack") > placed.IndexOf("Retexture") && clashing.Rules.Count == 1, "Autosort undid the player's own rule: " + string.Join(' ', placed));
+        LoadOrder.AddRule(clashLibrary, clashing, retextureKey, packKey);
+        Require(clashing.Rules.SequenceEqual([$"{retextureKey}|{packKey}"]), "A rule the other way round was not replaced.");
+        var open = LoadOrder.Check(clashLibrary, clashing).First(conflict => conflict.Kind == ConflictKind.Incompatible && conflict.Reason.Contains("says it doesn't work", StringComparison.Ordinal));
+        clashing.Ignored.Add(open.Id);
+        Require(LoadOrder.Check(clashLibrary, clashing).Single(conflict => conflict.Id == open.Id).Decided, "A conflict marked as fine still needs a look.");
+
+        // Two versions from one Workshop item, checked when turning one on
+        var gunsMod = clashMods.Single(mod => mod.ModId == "Guns");
+        var extendedMod = clashMods.Single(mod => mod.ModId == "GunsExtended");
+        Require(Conflicts.LookLikeVersions(gunsMod, extendedMod, ModIndexes.Known) && !Conflicts.LookLikeVersions(gunsMod, clashMods.Single(mod => mod.ModId == "Lite"), ModIndexes.Known),
+            "Versions of one mod were not recognised when turning one on.");
+
+        // The same mod enabled twice, once from the Workshop and once locally
+        var twin = CreateMod(Path.Combine(clashHome, "mods", "GunsLocal"), "Guns", "");
+        clashLibrary.Import(Discovery.Find(home: clashHome, libraries: [clashSteam]));
+        clashing.Enabled[$"local:{Path.GetFullPath(twin)}"] = null;
+        Require(LoadOrder.Check(clashLibrary, clashing).Any(conflict => conflict.Reason.Contains("is enabled twice", StringComparison.Ordinal)), "A mod enabled twice was not shown.");
+        clashing.Enabled.Remove($"local:{Path.GetFullPath(twin)}");
+
+        // Sharing a mod list, and taking one from a server's settings
+        var exported = LoadOrder.Export(clashLibrary, clashing);
+        var (listIds, listItems) = LoadOrder.Parse(exported);
+        Require(listIds.SequenceEqual(LoadOrder.Current(clashLibrary, clashing).Select(entry => entry.Mod.ModId)) && listItems.SequenceEqual(["9001"]), "The exported list did not read back the same: " + exported);
+        var (serverIds, serverItems) = LoadOrder.Parse("PVP=true\r\nMods=\\Lite;\\Holster;NotHere\r\nWorkshopItems=9001;123\r\nMap=Muldraugh, KY\r\n");
+        Require(serverIds.SequenceEqual(["Lite", "Holster", "NotHere"]) && serverItems.SequenceEqual(["9001", "123"]), "A server's mod list was not read.");
+        var imported = new Profile();
+        Require(LoadOrder.UseList(clashLibrary, imported, serverIds) == (2, 1)
+            && LoadOrder.Current(clashLibrary, imported).Select(entry => entry.Mod.ModId).SequenceEqual(["Lite", "Holster"]), "An imported list did not keep its order.");
+
+        // Errors in a session, blamed on the mod in the stack trace
+        var console = Path.Combine(clashRoot, "console.txt");
+        File.WriteAllText(console, "LOG  : General      f:0> version=42.23.0-RC2 a394c913e1 demo=false\n"
+            + string.Concat(Enumerable.Repeat("ERROR: General      f:0 at KahluaThread.flushErrorMessage      > dumping Lua stack trace\n-----------------------------------------\nSTACK TRACE\n-----------------------------------------\n"
+                + "\tLua((MOD:Holster)).open(Holster.lua:3)\n\tLua(Vanilla).onTick(Tick.lua:9)\nERROR: General      f:0> Lua((MOD:Holster)).open> Exception thrown\n"
+                + "\tjava.lang.RuntimeException: attempted index: x of non-table: null\n", 3))
+            + "STACK TRACE\n-----------------------------------------\n\tLua(Vanilla).update(Update.lua:1)\nERROR: General      f:0> something vanilla\n");
+        var errors = GameLog.Errors(console, clashMods);
+        Require(errors is [{ Name: "Holster", Count: 3 } holsterErrors] && holsterErrors.Sample.StartsWith("java.lang.RuntimeException: attempted index", StringComparison.Ordinal),
+            "Errors were not blamed on the right mod: " + string.Join(", ", errors));
+        Require(GameBuild.FromLog(console) == "42.23.0-RC2", "The game build was not read from the log.");
+
+        // The game build: version limits, and version folders newer than the game
+        Require(GameBuild.Parse("42.23.0-RC2") == 42_023_000 && GameBuild.Parse("42.12", 999) == 42_012_999 && GameBuild.Parse("junk") is null, "Game builds were not parsed like the game does.");
+        var newer = new Mod("x", "Future", "", "Future", null, ModKind.Game, [], MinBuild: "42.30");
+        var older = new Mod("y", "Past", "", "Past", null, ModKind.Game, [], MaxBuild: "42.12");
+        Require(GameBuild.Problem(newer, "42.23.0") is not null && GameBuild.Problem(older, "42.23.0") is not null && GameBuild.Problem(older, "42.12.5") is null
+            && GameBuild.Problem(newer, null) is null, "A mod outside its game builds was not flagged.");
+        var ahead = CreateMod(Path.Combine(clashHome, "mods", "Ahead"), "Ahead", "");
+        Directory.CreateDirectory(Path.Combine(ahead, "42.99"));
+        File.WriteAllText(Path.Combine(ahead, "42.99", "mod.info"), "name=Ahead next\nid=Ahead\nrequire=FromTheFuture\n");
+        var oldOnly = Path.Combine(clashHome, "mods", "OldTimer");
+        Directory.CreateDirectory(oldOnly);
+        File.WriteAllText(Path.Combine(oldOnly, "mod.info"), "name=Old Timer\nid=OldTimer\n");
+        Discovery.Build = "42.23.0";
+        var withBuild = Discovery.Find(home: clashHome, libraries: [clashSteam]);
+        var folders = Discovery.ContentFolders(ahead);
+        Discovery.Build = null;
+        Require(withBuild.Mods.Single(mod => mod.ModId == "Ahead").Requires.Length == 0 && folders.All(folder => !folder.EndsWith("42.99", StringComparison.Ordinal))
+            && Discovery.ContentFolders(ahead).Any(folder => folder.EndsWith("42.99", StringComparison.Ordinal)), "A version folder newer than the game was used.");
+        Require(withBuild.OldMods is ["Old Timer"], "A Build 41 only mod was not reported.");
+
+        // What was saved for removed mods is cleaned up
+        var stale = Path.Combine(cache, "0123456789abcdef01234567.json");
+        File.WriteAllText(stale, "{}");
+        ModIndexes.Prune(cache, clashMods);
+        Require(!File.Exists(stale) && Directory.EnumerateFiles(cache).Any(), "Saved data for removed mods was not cleaned up, or too much was.");
+
         // A long list, already read: Autosort has to stay quick
         var big = new Library(Path.Combine(clashRoot, "big"), new FixtureAntivirus());
         var many = new Profile();

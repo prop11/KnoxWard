@@ -126,12 +126,15 @@ internal sealed class SavesWindow : EditDialog
 
 internal sealed class ConflictsWindow : EditDialog
 {
+    /// <summary>What the player picked for which conflict: keep, swap or fine. The window closes so the list can be redone.</summary>
+    public (Conflict Conflict, string Action)? Choice { get; private set; }
+
     internal ConflictsWindow(Window owner, Library library, IReadOnlyList<Conflict> conflicts)
         : base(owner, "Conflicts", "Mods that change the same things. The one that loads later wins, except where it says otherwise.")
     {
         string Name(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? key;
         Section("Needs a look", conflicts.Where(conflict => conflict.Fixable && !conflict.Decided));
-        Section("Load order can't fix these", conflicts.Where(conflict => !conflict.Fixable));
+        Section("Load order can't fix these", conflicts.Where(conflict => !conflict.Fixable && !conflict.Decided));
         Section("Sorted out", conflicts.Where(conflict => conflict.Decided));
         Buttons("Done", cancel: false);
 
@@ -156,15 +159,95 @@ internal sealed class ConflictsWindow : EditDialog
                         Text = string.Join("\n", conflict.Items.Take(4)) + (conflict.Items.Length > 4 ? $"\nand {conflict.Items.Length - 4} more" : ""),
                         Classes = { "Quiet" }, FontSize = 12, TextWrapping = TextWrapping.Wrap
                     });
+                var actions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+                if (conflict.Fixable)
+                {
+                    Action(actions, conflict, "keep", $"Keep {Name(conflict.Winner)} winning", "Autosort keeps this from now on");
+                    Action(actions, conflict, "swap", $"Let {Name(conflict.Loser)} win", "Moves it later, and Autosort keeps that");
+                }
+                if (!conflict.Decided)
+                    Action(actions, conflict, "fine", "It's fine", "Moves this to Sorted out");
+                if (actions.Children.Count != 0)
+                    card.Children.Add(actions);
                 Add(new Border { Child = card, Background = (IBrush)this.FindResource("Raised")!, CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9) });
             }
         }
+
+        void Action(WrapPanel panel, Conflict conflict, string action, string label, string tip)
+        {
+            var button = new Button { Content = label, FontSize = 12, Padding = new Thickness(9, 3), Margin = new Thickness(0, 0, 6, 4) };
+            ToolTip.SetTip(button, tip);
+            button.Click += (_, _) =>
+            {
+                Choice = (conflict, action);
+                Close(true);
+            };
+            panel.Children.Add(button);
+        }
+    }
+}
+
+/// <summary>The mods that caused errors in the last game session, each with a way to turn it off.</summary>
+internal sealed class ErrorsWindow : EditDialog
+{
+    public List<string> TurnOff { get; } = [];
+
+    internal ErrorsWindow(Window owner, Profile profile, IReadOnlyList<ModErrors> errors)
+        : base(owner, "Errors in your last session", $"These mods caused errors while {profile.Name} was running. A few errors can be harmless, but a mod with many is often what broke something.")
+    {
+        foreach (var error in errors.Take(12))
+        {
+            var card = new StackPanel { Spacing = 3 };
+            card.Children.Add(new TextBlock { Text = $"{error.Name}  ({error.Count} {(error.Count == 1 ? "error" : "errors")})", FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+            card.Children.Add(new TextBlock { Text = error.Sample, Classes = { "Quiet" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            var off = new CheckBox { Content = "Turn it off in this profile", FontSize = 12 };
+            off.Click += (_, _) =>
+            {
+                if (off.IsChecked == true)
+                    TurnOff.Add(error.Key);
+                else
+                    TurnOff.Remove(error.Key);
+            };
+            card.Children.Add(off);
+            Add(new Border { Child = card, Background = (IBrush)this.FindResource("Raised")!, CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9) });
+        }
+        if (errors.Count > 12)
+            Add(new TextBlock { Text = $"And {errors.Count - 12} more mods with fewer errors.", Classes = { "Quiet" } });
+        Add(new TextBlock { Text = "The full log is console.txt in the profile folder.", Classes = { "Quiet" }, FontSize = 12 });
+        Buttons("Done", cancel: false);
+    }
+}
+
+/// <summary>Two mods from one Workshop item that look like versions of the same mod. Picks which to keep on.</summary>
+internal sealed class VersionsWindow : EditDialog
+{
+    public string? Keep { get; private set; }
+
+    internal VersionsWindow(Window owner, Mod first, Mod second)
+        : base(owner, "Two versions of one mod?", $"{first.Name} and {second.Name} come from the same Workshop item and change the same things. Mods like this usually come in versions, such as an original and an extended one, and only one should be on.")
+    {
+        foreach (var mod in new[] { first, second })
+        {
+            var use = new Button { Content = $"Use {mod.Name}", HorizontalAlignment = HorizontalAlignment.Stretch };
+            use.Click += (_, _) =>
+            {
+                Keep = mod.Key;
+                Close(true);
+            };
+            Add(use);
+        }
+        // Not the highlighted choice: both on is what usually breaks
+        var both = new Button { Content = "Keep both on", HorizontalAlignment = HorizontalAlignment.Right, IsCancel = true };
+        both.Click += (_, _) => Close(false);
+        Add(both);
     }
 }
 
 internal sealed class ProfileWindow : EditDialog
 {
     public bool ChooseSaves { get; private set; }
+    /// <summary>copy, save, file or clipboard: what to do with the mod list once the window is closed.</summary>
+    public string? ModList { get; private set; }
 
     internal ProfileWindow(Window owner, Library library, Profile profile)
         : base(owner, $"{profile.Name} settings", "")
@@ -180,6 +263,55 @@ internal sealed class ProfileWindow : EditDialog
             Close();
         };
         Add(saves);
+
+        Add(new TextBlock { Text = "Share the mod list", FontWeight = FontWeight.SemiBold });
+        Add(new TextBlock { Text = "The list uses the Mods= and WorkshopItems= lines of a server's settings, so it can go straight into a server too. Importing reads those, or a KnoxWard list.", TextWrapping = TextWrapping.Wrap });
+        var share = new WrapPanel();
+        foreach (var (label, action) in new[] { ("Copy list", "copy"), ("Save to file", "save"), ("Import from file", "file"), ("Import from clipboard", "clipboard") })
+        {
+            var button = new Button { Content = label, Margin = new Thickness(0, 0, 6, 6) };
+            button.Click += (_, _) =>
+            {
+                ModList = action;
+                Close();
+            };
+            share.Children.Add(button);
+        }
+        Add(share);
+
+        var rules = LoadOrder.RulesOf(profile).ToList();
+        if (rules.Count != 0)
+        {
+            Add(new TextBlock { Text = "Your load order rules", FontWeight = FontWeight.SemiBold });
+            var list = new StackPanel { Spacing = 4 };
+            foreach (var (later, earlier) in rules)
+            {
+                var row = new DockPanel();
+                var remove = new Button { Content = "Remove", FontSize = 12, Padding = new Thickness(9, 2) };
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) =>
+                {
+                    profile.Rules.Remove($"{later}|{earlier}");
+                    library.Save();
+                    list.Children.Remove(row);
+                };
+                row.Children.Add(remove);
+                row.Children.Add(new TextBlock { Text = $"{Name(later)} loads after {Name(earlier)}", TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+                list.Children.Add(row);
+            }
+            Add(list);
+        }
+        if (profile.Ignored.Count != 0)
+        {
+            var forget = new Button { Content = $"Show {profile.Ignored.Count} conflicts marked as fine again" };
+            forget.Click += (_, _) =>
+            {
+                profile.Ignored.Clear();
+                library.Save();
+                forget.IsVisible = false;
+            };
+            Add(forget);
+        }
 
         if (OperatingSystem.IsWindows())
         {
@@ -207,6 +339,8 @@ internal sealed class ProfileWindow : EditDialog
         var close = new Button { Content = "Done", Classes = { "Primary" }, IsDefault = true, IsCancel = true };
         close.Click += (_, _) => Close();
         Add(close);
+
+        string Name(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? "a mod that is no longer installed";
 
         // The strict sandbox can't reach the normal saves, so sharing waits until it is off
         void Describe() => current.Text = profile.ShareSaves == true && profile.Strict ? "Shares the normal game's saves, but not while the strict sandbox is on."

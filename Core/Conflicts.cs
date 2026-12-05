@@ -9,7 +9,11 @@ public enum ConflictKind { Files, Lua, Script, Incompatible }
 /// Two mods that change the same thing. Winner and Loser are mod keys. Fixable means the load order decides who wins;
 /// Decided means KnoxWard had a reason to pick the winner, rather than keeping the player's order.
 /// </summary>
-public sealed record Conflict(ConflictKind Kind, string Winner, string Loser, string[] Items, string Reason, bool Fixable, bool Decided);
+public sealed record Conflict(ConflictKind Kind, string Winner, string Loser, string[] Items, string Reason, bool Fixable, bool Decided)
+{
+    /// <summary>The same whichever mod wins, so marking it as fine survives a reorder.</summary>
+    public string Id => $"{Kind}|{(string.CompareOrdinal(Winner, Loser) < 0 ? Winner + "|" + Loser : Loser + "|" + Winner)}";
+}
 
 /// <summary>A mod that has to load after another one, and why. Rule means the mods said so themselves.</summary>
 public sealed record OrderHint(int After, int Before, string Reason, bool Rule = false);
@@ -129,7 +133,16 @@ public static partial class Conflicts
     /// Every clash among the mods, with who wins in this order. A reason the order goes against says what Autosort
     /// would change.
     /// </summary>
-    internal static List<Conflict> Describe(Mod[] mods, Dictionary<(int, int), Pair> pairs, IReadOnlyList<string> order, IReadOnlyList<OrderHint> reasons)
+    internal static List<Conflict> Describe(Mod[] mods, Dictionary<(int, int), Pair> pairs, IReadOnlyList<string> order, IReadOnlyList<OrderHint> reasons, ISet<string>? ignored = null)
+    {
+        var result = Raw(mods, pairs, order, reasons);
+        var rank = order.Select((key, i) => (key, i)).ToDictionary(item => item.key, item => item.i);
+        // What the player marked as fine counts as sorted out
+        return [.. result.Select(conflict => ignored?.Contains(conflict.Id) == true && !conflict.Decided ? conflict with { Decided = true, Reason = conflict.Reason + " You marked this as fine." } : conflict)
+            .OrderBy(conflict => conflict.Decided).ThenBy(conflict => conflict.Fixable).ThenBy(conflict => rank.GetValueOrDefault(conflict.Loser))];
+    }
+
+    private static List<Conflict> Raw(Mod[] mods, Dictionary<(int, int), Pair> pairs, IReadOnlyList<string> order, IReadOnlyList<OrderHint> reasons)
     {
         var place = order.Select((key, i) => (key, i)).ToDictionary(item => item.key, item => item.i);
         var result = new List<Conflict>();
@@ -162,19 +175,34 @@ public static partial class Conflicts
                 if (mods.FirstOrDefault(mod => mod.ModId.Equals(id, StringComparison.OrdinalIgnoreCase)) is { } other && other.Key != mods[i].Key && Once(mods[i], other))
                     result.Add(new(ConflictKind.Incompatible, other.Key, mods[i].Key, [],
                         $"{mods[i].Name} says it doesn't work with {other.Name}. Load order can't fix that: turn one of them off.", false, false));
-        // Authors often ship an original and an extended version in one Workshop item without saying they clash.
-        // There a name that contains the other's means another version; only a word like addon or patch means an add-on.
         foreach (var ((a, b), pair) in pairs)
-            if (mods[a].WorkshopId is { } item && item == mods[b].WorkshopId && !Needs(mods[a], mods[b]) && !Needs(mods[b], mods[a])
-                && !PatchWord().IsMatch(mods[a].Name.ToLowerInvariant()) && !PatchWord().IsMatch(mods[b].Name.ToLowerInvariant()) && pair.Files.Count + pair.Lua.Count + pair.Scripts.Count >= 2 && Once(mods[a], mods[b]))
+            if (Versions(mods[a], mods[b], pair) && Once(mods[a], mods[b]))
             {
                 var (early, late) = place[mods[a].Key] < place[mods[b].Key] ? (a, b) : (b, a);
                 result.Add(new(ConflictKind.Incompatible, mods[late].Key, mods[early].Key, [.. pair.Files.Concat(pair.Lua).Concat(pair.Scripts).Order()],
                     $"{mods[a].Name} and {mods[b].Name} come from the same Workshop item and change the same things, so they may be two versions of one mod. If its Workshop page says to pick one, keep only that one on.",
                     false, false));
             }
-        return [.. result.OrderBy(conflict => conflict.Fixable).ThenBy(conflict => conflict.Decided).ThenBy(conflict => place[conflict.Loser])];
+        // The game loads one mod per ID, the first in the list
+        foreach (var copies in mods.GroupBy(mod => mod.ModId, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1))
+        {
+            var (kept, extra) = (copies.First(), copies.Skip(1).ToArray());
+            foreach (var other in extra)
+                result.Add(new(ConflictKind.Incompatible, kept.Key, other.Key, [],
+                    $"{kept.Name} is enabled twice ({kept.Origin} and {other.Origin}). The game only loads the first one in the list, so turn the other off.", false, false));
+        }
+        return result;
     }
+
+    /// <summary>Whether two mods look like versions of one mod, such as an original and an extended edition, so only one should be on.</summary>
+    public static bool LookLikeVersions(Mod a, Mod b, Func<Mod, ModIndex?> index) =>
+        a.WorkshopId is not null && a.WorkshopId == b.WorkshopId && Find([a, b], index).GetValueOrDefault((0, 1)) is { } pair && Versions(a, b, pair);
+
+    // Authors often ship an original and an extended version in one Workshop item without saying they clash.
+    // There a name that contains the other's means another version; only a word like addon or patch means an add-on.
+    private static bool Versions(Mod a, Mod b, Pair pair) => a.WorkshopId is { } item && item == b.WorkshopId && !a.ModId.Equals(b.ModId, StringComparison.OrdinalIgnoreCase)
+        && !Needs(a, b) && !Needs(b, a) && !PatchWord().IsMatch(a.Name.ToLowerInvariant()) && !PatchWord().IsMatch(b.Name.ToLowerInvariant())
+        && pair.Files.Count + pair.Lua.Count + pair.Scripts.Count >= 2;
 
     private static string[] Paths(ModIndex index) => Counted.GetValue(index, own => [.. own.Files.Keys.Where(Counts)]);
 

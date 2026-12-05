@@ -339,7 +339,7 @@ public partial class MainWindow : Window
             DetailsIcon.Background = Paint("BlueSurface");
             DetailsGlyph.Foreground = Paint("Blue");
             DetailsGlyph.Text = "\uE946";
-            ReviewCard.IsVisible = false;
+            ReviewCard.IsVisible = NoteCard.IsVisible = false;
             return;
         }
         var row = new ModRow(this, entry);
@@ -357,6 +357,7 @@ public partial class MainWindow : Window
         if (Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is { } pin)
             details.Add($"Pinned to {pin[..12]}");
         DetailsBody.Text = string.Join("\n", details);
+        RenderNotes(entry);
         if (entry.Issue is not null)
             AccessReport.Text = ScanIssue.Explain(entry.Issue);
         else if (revision is not null)
@@ -410,28 +411,66 @@ public partial class MainWindow : Window
         Refresh();
     }
 
-    private void AddSelected(object sender, RoutedEventArgs e)
+    private async void AddSelected(object sender, RoutedEventArgs e)
     {
         if (working || selected.Count == 0)
             return;
         var chosen = selected.Select(key => library.State.Entries[key]).ToArray();
         selected.Clear();
         importing = ordering = false;
-        Enable(chosen);
+        await Enable(chosen);
     }
 
-    private void EnableShown(object sender, RoutedEventArgs e)
+    private async void EnableShown(object sender, RoutedEventArgs e)
     {
         if (!working)
-            Enable(Mods.Items.OfType<ModRow>().Select(row => row.Entry));
+            await Enable(Mods.Items.OfType<ModRow>().Select(row => row.Entry).ToArray());
     }
 
-    private void Enable(IEnumerable<LibraryEntry> entries)
+    private async Task Enable(IReadOnlyList<LibraryEntry> entries)
     {
-        var (added, leftOut) = library.EnableAll(Profile, entries);
+        var (wanted, note) = await PickVersions(entries);
+        var (added, leftOut) = library.EnableAll(Profile, wanted);
         Refresh();
         Status.Text = $"Enabled {added} {(added == 1 ? "mod" : "mods")} in {Profile.Name}."
-            + (leftOut == 0 ? "" : $" {leftOut} left out: a second copy of another mod, or something they need is missing.");
+            + (leftOut == 0 ? "" : $" {leftOut} left out: a second copy of another mod, or something they need is missing.") + note;
+    }
+
+    /// <summary>
+    /// When mods being turned on look like versions of one mod, such as an original and an extended edition from
+    /// the same Workshop item, asks which one to use. Leaves out the other.
+    /// </summary>
+    private async Task<(IReadOnlyList<LibraryEntry> Wanted, string Note)> PickVersions(IReadOnlyList<LibraryEntry> entries)
+    {
+        var adding = entries.Where(entry => entry.Mod.Package && entry.Mod.WorkshopId is not null && !Profile.Enabled.ContainsKey(entry.Mod.Key)).Select(entry => entry.Mod.Key).ToHashSet();
+        if (fixture || adding.Count == 0)
+            return (entries, "");
+        var pool = OrderedMods.Concat(entries.Select(entry => entry.Mod)).Where(mod => mod.Package && mod.WorkshopId is not null).DistinctBy(mod => mod.Key).ToArray();
+        var pairs = pool.GroupBy(mod => mod.WorkshopId).Where(group => group.Count() > 1)
+            .SelectMany(group => group.SelectMany((first, i) => group.Skip(i + 1).Select(second => (First: first, Second: second))))
+            .Where(pair => adding.Contains(pair.First.Key) || adding.Contains(pair.Second.Key)).ToArray();
+        if (pairs.Length == 0)
+            return (entries, "");
+        var read = pairs.SelectMany(pair => new[] { pair.First, pair.Second }).DistinctBy(mod => mod.Key).ToArray();
+        await Task.Run(() => ModIndexes.Build(IndexCache, read, _ => { }, CancellationToken.None));
+        var versions = pairs.Where(pair => Conflicts.LookLikeVersions(pair.First, pair.Second, ModIndexes.Known)).ToArray();
+        if (versions.Length == 0)
+            return (entries, "");
+        if (versions.Length > 3)
+            return (entries, " Some of these come in several versions that shouldn't be on together: see Conflicts in Load order.");
+        var dropped = new HashSet<string>();
+        foreach (var (first, second) in versions)
+        {
+            if (dropped.Contains(first.Key) || dropped.Contains(second.Key))
+                continue;
+            var choice = new VersionsWindow(this, first, second);
+            await choice.ShowDialog<bool>(this);
+            if (choice.Keep is { } keep)
+                dropped.Add(keep == first.Key ? second.Key : first.Key);
+        }
+        foreach (var key in dropped.Where(Profile.Enabled.ContainsKey))
+            Profile.Enabled.Remove(key);
+        return ([.. entries.Where(entry => !dropped.Contains(entry.Mod.Key))], dropped.Count == 0 ? "" : $" Left out {dropped.Count} other {(dropped.Count == 1 ? "version" : "versions")}.");
     }
 
     private void DisableShown(object sender, RoutedEventArgs e)
@@ -444,10 +483,16 @@ public partial class MainWindow : Window
         Status.Text = $"Disabled {count} {(count == 1 ? "mod" : "mods")} in {Profile.Name}.";
     }
 
-    private void ToggleMod(object sender, RoutedEventArgs e)
+    private async void ToggleMod(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry || (missing.ContainsKey(entry.Mod.Key) && !Profile.Enabled.ContainsKey(entry.Mod.Key)))
             return;
+        if (!Profile.Enabled.ContainsKey(entry.Mod.Key) && (await PickVersions([entry])).Wanted.Count == 0)
+        {
+            Refresh(entry.Mod.Key);
+            Status.Text = "Kept the other version.";
+            return;
+        }
         var enabled = !Profile.Enabled.Remove(entry.Mod.Key);
         if (enabled)
             Profile.Enabled[entry.Mod.Key] = null;
@@ -546,9 +591,13 @@ public partial class MainWindow : Window
         {
             library.UpdateReports(token);
             progress("Step 1 of 2: Finding mods. Looking through your Workshop subscriptions and mod folders...");
-            library.Import(Discovery.Find(library.State.Game));
+            library.State.GameBuild = GameBuild.Latest(library.Root) ?? library.State.GameBuild;
+            Discovery.Build = library.State.GameBuild;
+            var discovered = Discovery.Find(library.State.Game);
+            library.Import(discovered);
             ModIndexes.Forget();
-            var brought = "";
+            var old = discovered.OldMods ?? [];
+            var brought = old.Count == 0 ? "" : $"{old.Count} {(old.Count == 1 ? "mod is" : "mods are")} only for Build 41 and won't load: {string.Join(", ", old.Take(3))}{(old.Count > 3 ? " and more" : "")}.  ";
             if (!library.State.Started)
             {
                 library.State.Started = true;
@@ -578,6 +627,8 @@ public partial class MainWindow : Window
             {
                 token.ThrowIfCancellationRequested();
                 var place = $"Step 2 of 2: Virus scan, {++done} of {fresh.Length}. ";
+                var reached = done - 1;
+                Dispatcher.UIThread.Post(() => (Busy.IsIndeterminate, Busy.Maximum, Busy.Value) = (false, fresh.Length, reached));
                 try { await library.Refresh(entry, text => progress(place + text), token); }
                 catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException
                                                     or System.ComponentModel.Win32Exception) { }
@@ -796,6 +847,8 @@ public partial class MainWindow : Window
         Refresh();
         if (settings.ChooseSaves)
             await ChooseSaves(profile, ProfileSaves.Find(), cancel: true);
+        if (settings.ModList is { } action)
+            await ShareModList(profile, action);
     }
 
     private async void DeleteProfile(object sender, RoutedEventArgs e)
@@ -1027,6 +1080,8 @@ public partial class MainWindow : Window
                 return;
             RenderPlay();
             Status.Text = "The game has closed.";
+            if (plan is not null)
+                _ = ReadSession(plan);
         });
         RenderPlay();
     }
@@ -1101,6 +1156,7 @@ public partial class MainWindow : Window
             activeScan = null;
             Profiles.IsEnabled = Play.IsEnabled = true;
             Busy.IsVisible = CancelButton.IsVisible = false;
+            Busy.IsIndeterminate = true;
             Refresh();
             if (closing)
             {
@@ -1132,7 +1188,9 @@ public partial class MainWindow : Window
         public IBrush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
         public IBrush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });
         public bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
-        public string Status => window.ordering && window.clashes.Any(conflict => !conflict.Decided && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
+        public string Status => GameBuild.Problem(Entry.Mod, window.library.State.GameBuild) is not null ? "Wrong game build"
+            : window.Profile.Enabled.ContainsKey(Entry.Mod.Key) && window.Profile.Errors.Any(error => error.Key == Entry.Mod.Key) && !window.ordering ? "Had errors"
+            : window.ordering && window.clashes.Any(conflict => !conflict.Decided && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
             : Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"
@@ -1147,15 +1205,15 @@ public partial class MainWindow : Window
             };
         public IBrush StatusBrush => Resource(Status switch
         {
-            "Scan blocked" or "Won't load" or "Source missing" => "Danger",
-            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" => "Attention",
+            "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "Danger",
+            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "Attention",
             "Enabled" or "Allowed" or "Pinned" => "Positive",
             _ => "Muted"
         });
         public IBrush StatusBackground => Resource(Status switch
         {
-            "Scan blocked" or "Won't load" or "Source missing" => "DangerSurface",
-            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" => "AttentionSurface",
+            "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "DangerSurface",
+            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "AttentionSurface",
             "Enabled" or "Allowed" or "Pinned" => "PositiveSurface",
             _ => "Raised"
         });

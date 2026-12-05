@@ -43,9 +43,9 @@ public static partial class LoadOrder
     {
         index ??= ModIndexes.Known;
         var mods = Current(library, profile).Select(entry => entry.Mod).ToArray();
-        var first = Rules(mods);
+        var first = Rules(mods, profile);
         var pairs = Conflicts.Find(mods, index);
-        var hints = Hints(mods, index, pairs, first);
+        var hints = Hints(mods, index, pairs, first, profile);
         foreach (var hint in hints)
             first[hint.After].Add(hint.Before);
 
@@ -78,7 +78,7 @@ public static partial class LoadOrder
         library.Save();
         var was = mods.Select((mod, i) => (mod.Key, i)).ToDictionary(item => item.Key, item => item.i);
         var reasons = hints.Where(hint => !hint.Rule && was[mods[hint.After].Key] < was[mods[hint.Before].Key]).Select(hint => hint.Reason).ToArray();
-        return new(moved, Conflicts.Describe(mods, pairs, order, hints), reasons, !ModIndexes.AllKnown(mods));
+        return new(moved, Conflicts.Describe(mods, pairs, order, hints, profile.Ignored), reasons, !ModIndexes.AllKnown(mods));
     }
 
     /// <summary>The clashes in the profile's current order, without changing it.</summary>
@@ -87,11 +87,23 @@ public static partial class LoadOrder
         index ??= ModIndexes.Known;
         var mods = Current(library, profile).Select(entry => entry.Mod).ToArray();
         var pairs = Conflicts.Find(mods, index);
-        return Conflicts.Describe(mods, pairs, [.. mods.Select(mod => mod.Key)], Hints(mods, index, pairs, Rules(mods)));
+        return Conflicts.Describe(mods, pairs, [.. mods.Select(mod => mod.Key)], Hints(mods, index, pairs, Rules(mods, profile), profile), profile.Ignored);
     }
 
-    // first[i] holds what has to load before mod i
-    private static HashSet<int>[] Rules(Mod[] mods)
+    /// <summary>Makes a mod load after another from now on, replacing any rule the other way round.</summary>
+    public static void AddRule(Library library, Profile profile, string later, string earlier)
+    {
+        profile.Rules.RemoveAll(rule => rule == $"{earlier}|{later}" || rule == $"{later}|{earlier}");
+        profile.Rules.Add($"{later}|{earlier}");
+        library.Save();
+    }
+
+    /// <summary>The player's own rules, as later and earlier mod keys.</summary>
+    public static IEnumerable<(string Later, string Earlier)> RulesOf(Profile profile) =>
+        profile.Rules.Select(rule => rule.Split('|')).Where(parts => parts.Length == 2).Select(parts => (parts[0], parts[1]));
+
+    // first[i] holds what has to load before mod i. The player's rules count like the mods' own.
+    private static HashSet<int>[] Rules(Mod[] mods, Profile? profile = null)
     {
         var place = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < mods.Length; i++)
@@ -106,17 +118,26 @@ public static partial class LoadOrder
                 if (place.TryGetValue(id, out var other) && other != i)
                     first[other].Add(i);
         }
+        var byKey = mods.Select((mod, i) => (mod.Key, i)).DistinctBy(item => item.Key).ToDictionary(item => item.Key, item => item.i);
+        foreach (var (later, earlier) in profile is null ? [] : RulesOf(profile))
+            if (byKey.TryGetValue(later, out var after) && byKey.TryGetValue(earlier, out var before) && !Needs(first, before, after))
+                first[after].Add(before);
         return first;
     }
 
     // A hint that goes against the mods' own rules, or an earlier hint, is left out
-    private static List<OrderHint> Hints(Mod[] mods, Func<Mod, ModIndex?> index, Dictionary<(int, int), Conflicts.Pair> pairs, HashSet<int>[] rules)
+    private static List<OrderHint> Hints(Mod[] mods, Func<Mod, ModIndex?> index, Dictionary<(int, int), Conflicts.Pair> pairs, HashSet<int>[] rules, Profile profile)
     {
         var first = rules.Select(set => new HashSet<int>(set)).ToArray();
         var result = new List<OrderHint>();
+        var chosen = RulesOf(profile).ToHashSet();
         foreach (var ((a, b), pair) in pairs.OrderBy(item => item.Key))
         {
-            if (Needs(rules, a, b))
+            if (chosen.Contains((mods[a].Key, mods[b].Key)))
+                result.Add(new(a, b, $"You set {mods[a].Name} to win over {mods[b].Name}", Rule: true));
+            else if (chosen.Contains((mods[b].Key, mods[a].Key)))
+                result.Add(new(b, a, $"You set {mods[b].Name} to win over {mods[a].Name}", Rule: true));
+            else if (Needs(rules, a, b))
                 result.Add(new(a, b, $"{mods[a].Name} loads after {mods[b].Name} by its own rules", Rule: true));
             else if (Needs(rules, b, a))
                 result.Add(new(b, a, $"{mods[b].Name} loads after {mods[a].Name} by its own rules", Rule: true));
@@ -184,9 +205,33 @@ public static partial class LoadOrder
     }
 
     /// <summary>Gives the profile the normal game's mods and load order. Returns how many it has now, and how many could not come along.</summary>
-    public static (int Added, int LeftOut) UseNormalGame(Library library, Profile profile, string? home = null)
+    public static (int Added, int LeftOut) UseNormalGame(Library library, Profile profile, string? home = null) => UseList(library, profile, NormalGame(home));
+
+    /// <summary>
+    /// A profile's mods in the form a dedicated server's ini uses, so it can be pasted there as it is, or shared and
+    /// imported into another profile.
+    /// </summary>
+    public static string Export(Library library, Profile profile)
     {
-        var ids = NormalGame(home);
+        var mods = Current(library, profile).Select(entry => entry.Mod).ToArray();
+        return $"# KnoxWard mod list: {profile.Name}\nMods={string.Join(';', mods.Select(mod => mod.ModId).Distinct(StringComparer.OrdinalIgnoreCase))}\n"
+            + $"WorkshopItems={string.Join(';', mods.Select(mod => mod.WorkshopId).OfType<string>().Distinct())}\n";
+    }
+
+    /// <summary>Reads a mod list from a server ini, a KnoxWard export, or a mods.txt/default.txt, keeping its order.</summary>
+    public static (string[] Ids, string[] Items) Parse(string text)
+    {
+        static string[] Values(string text, string name) => [.. Regex.Matches(text, $@"(?mi)^\s*{name}\s*=(.*)$").SelectMany(match => match.Groups[1].Value.Split([';', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Select(value => value.TrimStart('\\')).Where(value => value.Length != 0)];
+        var ids = Values(text, "Mods");
+        if (ids.Length == 0)
+            ids = [.. ModLine().Matches(text).Select(match => match.Groups[2].Value.TrimStart('\\'))];
+        return ([.. ids.Distinct(StringComparer.OrdinalIgnoreCase)], [.. Values(text, "WorkshopItems").Where(item => item.All(char.IsAsciiDigit)).Distinct()]);
+    }
+
+    /// <summary>Gives the profile these mods in this order. Returns how many it has now, and how many could not come along.</summary>
+    public static (int Added, int LeftOut) UseList(Library library, Profile profile, IReadOnlyList<string> ids)
+    {
         var available = library.State.Entries.Values.Where(entry => !entry.Missing && entry.Mod.Package).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
             .DistinctBy(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase).ToDictionary(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase);
         var entries = ids.Select(id => available.GetValueOrDefault(id)).OfType<LibraryEntry>().ToArray();

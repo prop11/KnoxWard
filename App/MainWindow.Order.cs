@@ -28,7 +28,12 @@ public partial class MainWindow
         if (fixture || indexing is { IsCompleted: false })
             return;
         var mods = library.State.Profiles.SelectMany(profile => LoadOrder.Current(library, profile)).Select(entry => entry.Mod).DistinctBy(mod => mod.Key).ToArray();
-        indexing = Task.Run(() => ModIndexes.Build(IndexCache, mods, _ => { }, CancellationToken.None)).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+        var installed = library.State.Entries.Values.Where(entry => !entry.Missing).Select(entry => entry.Mod).ToArray();
+        indexing = Task.Run(() =>
+        {
+            ModIndexes.Build(IndexCache, mods, _ => { }, CancellationToken.None);
+            ModIndexes.Prune(IndexCache, installed);
+        }).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
         {
             if (ordering && !working)
                 RefreshInPlace();
@@ -44,11 +49,37 @@ public partial class MainWindow
         ConflictsButton.Content = look == 0 ? $"Conflicts ({clashes.Count})" : $"Conflicts ({look} to look at)";
     }
 
+    // Each choice redoes the list, so the window reopens on what is left
     private async void ShowConflicts(object? sender, RoutedEventArgs e)
     {
-        if (working || clashes.Count == 0)
-            return;
-        await new ConflictsWindow(this, library, clashes).ShowDialog(this);
+        while (!working && clashes.Count != 0)
+        {
+            var window = new ConflictsWindow(this, library, clashes);
+            await window.ShowDialog<bool>(this);
+            if (window.Choice is not var (conflict, action))
+                return;
+            string Name(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? key;
+            var former = Profile.Order.ToList();
+            switch (action)
+            {
+                case "keep":
+                    LoadOrder.AddRule(library, Profile, conflict.Winner, conflict.Loser);
+                    Status.Text = $"{Name(conflict.Winner)} keeps winning over {Name(conflict.Loser)}, and Autosort keeps it that way.";
+                    break;
+                case "swap":
+                    LoadOrder.AddRule(library, Profile, conflict.Loser, conflict.Winner);
+                    LoadOrder.Move(library, Profile, conflict.Winner, conflict.Loser);
+                    undo = (Profile, former);
+                    Status.Text = $"{Name(conflict.Loser)} now loads later and wins over {Name(conflict.Winner)}.";
+                    break;
+                default:
+                    Profile.Ignored.Add(conflict.Id);
+                    library.Save();
+                    Status.Text = "Marked as fine.";
+                    break;
+            }
+            RefreshInPlace();
+        }
     }
 
     private void SetUpOrdering()

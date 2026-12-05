@@ -137,6 +137,12 @@ public sealed class Profile
     public string? NotAdded { get; set; }
     /// <summary>The player's load order. Empty until they change it.</summary>
     public List<string> Order { get; set; } = [];
+    /// <summary>Mods the player set to load after another, as "later|earlier" keys. Autosort keeps these.</summary>
+    public List<string> Rules { get; set; } = [];
+    /// <summary>Conflicts the player marked as fine, by Conflict.Id.</summary>
+    public HashSet<string> Ignored { get; set; } = [];
+    /// <summary>The mods that caused errors in the last game session, most first.</summary>
+    public List<ModErrors> Errors { get; set; } = [];
 }
 
 public sealed class LibraryState
@@ -150,6 +156,8 @@ public sealed class LibraryState
     /// <summary>Whether the first profile was offered the normal game's mods.</summary>
     public bool Started { get; set; }
     public bool InAppMenu { get; set; } = true;
+    /// <summary>The game build from the newest game log, such as 42.23.0.</summary>
+    public string? GameBuild { get; set; }
     public List<Profile> Profiles { get; init; } = [new()];
     public ConcurrentDictionary<string, LibraryEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
