@@ -159,7 +159,22 @@
             <Border Background="{StaticResource Surface}" DockPanel.Dock="Top" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="8,7,7,9">
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
-                <TextBlock Text="Mod" Classes="Quiet"/>
+                <DockPanel Margin="0,0,8,0">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                    <Button x:Name="LibraryConflictsButton" Classes="TextButton" Padding="7,2" FontSize="12" Click="ShowConflicts" IsVisible="False" ToolTip.Tip="Enabled mods that shouldn't be on together"/>
+                    <Button x:Name="RemoveMissingButton" Classes="TextButton" Padding="7,2" FontSize="12" Click="RemoveMissing" IsVisible="False" ToolTip.Tip="Forget mods whose files are gone, in every profile"/>
+                    <ComboBox x:Name="SortBox" SelectionChanged="ChangeSort" FontSize="12" Padding="8,2" MinHeight="0" AutomationProperties.Name="Sort mods" ToolTip.Tip="Sort the list">
+                      <ComboBoxItem Content="Enabled first"/>
+                      <ComboBoxItem Content="Name A to Z"/>
+                      <ComboBoxItem Content="Name Z to A"/>
+                      <ComboBoxItem Content="Newest first"/>
+                      <ComboBoxItem Content="Oldest first"/>
+                      <ComboBoxItem Content="Type"/>
+                      <ComboBoxItem Content="Status"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <TextBlock Text="Mod" Classes="Quiet" VerticalAlignment="Center"/>
+                </DockPanel>
                 <TextBlock Grid.Column="1" Text="Type" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet"/>
                 <TextBlock Grid.Column="2" Text="Status" Classes="Quiet"/>
               </Grid>
@@ -181,7 +196,7 @@
                       </Border>
                       <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                        <TextBlock Text="{Binding Origin}" Classes="Quiet" FontSize="11.5" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Origin}" ToolTip.Tip="{Binding Folder}" Classes="Quiet" FontSize="11.5" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                     </Grid>
                     <TextBlock Grid.Column="2" Text="{Binding Type}" Width="{Binding $parent[Window].TypeColumnWidth}" Classes="Quiet" VerticalAlignment="Center"/>
@@ -245,6 +260,8 @@
               <Button x:Name="RollbackButton" Content="Use previous allowed version" Click="Rollback" Margin="0,5,0,0"/>
               <Button x:Name="LatestButton" Content="Follow updates" Click="FollowUpdates" Margin="0,5,0,0"/>
               <Button x:Name="WorkshopButton" Content="Open in Workshop" Classes="TextButton" Click="OpenSelectedWorkshop" Margin="0,5,0,0"/>
+              <Button x:Name="FolderButton" Content="Open folder" Classes="TextButton" Click="OpenSelectedFolder" Margin="0,5,0,0"/>
+              <Button x:Name="RemoveButton" Content="Remove from library" Classes="TextButton" Click="RemoveSelected" Margin="0,5,0,0" ToolTip.Tip="Takes it out of every profile. Its files stay where they are."/>
             </StackPanel>
           </ScrollViewer>
         </Border>

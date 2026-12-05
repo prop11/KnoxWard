@@ -328,6 +328,44 @@ try
     Require(leftOut == 2 && added == library.State.Entries.Count - 2 && everything.Enabled.ContainsKey("steam:3787481250:MPOptimizer")
         && library.Resolve(everything).Count == added, "Enable all left the profile unable to launch.");
     Require(library.EnableAll(everything, library.State.Entries.Values).Added == 0, "Enable all added a mod twice.");
+
+    Require(Discovery.Place(Path.Combine(home, "Workshop", "Upload", "Contents", "mods", "Thing"), home) == Path.Combine(Path.GetFileName(home), "Workshop", "Upload") + " > Thing"
+        && Discovery.Place(Path.Combine(root, "elsewhere", "Mod"), home) == Path.Combine(root, "elsewhere", "Mod"), "A local mod's folder was not shown in a way that tells copies apart.");
+    var copyKey = $"local:{Path.GetFullPath(Path.Combine(home, "mods", "MPOptimiserCopy"))}";
+    Require(library.State.Entries[copyKey].Mod.Origin.Contains("MPOptimiserCopy", StringComparison.Ordinal), "A local copy's origin doesn't name its folder.");
+    CreateMod(Path.Combine(home, "mods", "NeedsPzo"), "NeedsPzo", "require=\\MPOptimizer\n");
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    var needsKey = $"local:{Path.GetFullPath(Path.Combine(home, "mods", "NeedsPzo"))}";
+    Require(library.State.Entries[needsKey].Added is not null, "A new mod has no date for sorting.");
+    var tester = new Profile();
+    tester.Enabled[needsKey] = null;
+    Require(library.Resolve(tester).Any(entry => entry.Mod.Key == "steam:3787481250:MPOptimizer") && library.Resolve(tester).All(entry => entry.Mod.Key != copyKey),
+        "With no copy on, the Workshop copy of a dependency was not picked.");
+    tester.Enabled[copyKey] = null;
+    Require(library.Resolve(tester).Any(entry => entry.Mod.Key == copyKey), "The local copy the player turned on was not used.");
+    tester.Enabled["steam:3787481250:MPOptimizer"] = null;
+    try
+    {
+        library.Resolve(tester);
+        Require(false, "Two copies of a dependency were both accepted.");
+    }
+    catch (InvalidDataException error)
+    {
+        Require(error.Message.Contains("MPOptimiserCopy", StringComparison.Ordinal) && error.Message.Contains("#3787481250", StringComparison.Ordinal),
+            "The two-copies message doesn't say which copies: " + error.Message);
+    }
+    library.State.Profiles.Add(tester);
+    library.Remove([library.State.Entries[copyKey]]);
+    library.State.Profiles.Remove(tester);
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    Require(!library.State.Entries.ContainsKey(copyKey) && !tester.Enabled.ContainsKey(copyKey), "A removed mod came back, or stayed in a profile.");
+    Require(library.Restore() == 1, "Removed mods could not be restored.");
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    Require(library.State.Entries.ContainsKey(copyKey), "A restored mod didn't come back.");
+    Directory.Delete(Path.Combine(home, "mods", "NeedsPzo"), true);
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    library.Remove([library.State.Entries[needsKey]]);
+    Require(!library.State.Entries.ContainsKey(needsKey) && library.State.Removed.Count == 0, "A mod whose files are gone was kept out instead of forgotten.");
     foreach (var copy in new[] { "MPOptimiserCopy", "Orphan" })
         Directory.Delete(Path.Combine(home, "mods", copy), true);
     library.Import(Discovery.Find(home: home, libraries: [steam]));

@@ -17,6 +17,7 @@ public partial class MainWindow
     private bool dragging;
     private readonly DispatcherTimer edgeScroll = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private IReadOnlyList<Conflict> clashes = [];
+    private string? clashSignature;
     private Task? indexing;
 
     private string IndexCache => Path.Combine(library.Root, "index");
@@ -35,18 +36,31 @@ public partial class MainWindow
             ModIndexes.Prune(IndexCache, installed);
         }).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
         {
-            if (ordering && !working)
+            if (!importing && !working)
                 RefreshInPlace();
         }));
     }
 
     // Only from what is already read, so it never waits on the disk
+    // The library view shows them too, so mods that shouldn't be on together stand out before the game starts.
+    // Refresh runs on every key typed in search, so the answer is kept until the mod list changes.
     private void UpdateClashes()
     {
-        clashes = ordering && ModIndexes.AllKnown(OrderedMods) ? LoadOrder.Check(library, Profile) : [];
+        var mods = importing ? [] : OrderedMods;
+        var known = mods.Length != 0 && ModIndexes.AllKnown(mods);
+        var signature = $"{known}|{Profile.Id}|{string.Join('|', mods.Select(mod => mod.Key))}|{string.Join('|', Profile.Ignored.Order())}|{string.Join('|', Profile.Rules)}";
+        if (signature != clashSignature)
+        {
+            clashes = known ? LoadOrder.Check(library, Profile) : [];
+            clashSignature = signature;
+        }
         var look = clashes.Count(conflict => !conflict.Decided);
         ConflictsButton.IsVisible = clashes.Count != 0;
         ConflictsButton.Content = look == 0 ? $"Conflicts ({clashes.Count})" : $"Conflicts ({look} to look at)";
+        // Out of load order, only what the order can't fix: two versions of a mod, or mods that say they clash
+        var serious = clashes.Count(conflict => !conflict.Decided && !conflict.Fixable);
+        LibraryConflictsButton.IsVisible = !ordering && !importing && serious != 0;
+        LibraryConflictsButton.Content = $"Conflicts ({serious})";
     }
 
     // Each choice redoes the list, so the window reopens on what is left
@@ -71,6 +85,11 @@ public partial class MainWindow
                     LoadOrder.Move(library, Profile, conflict.Winner, conflict.Loser);
                     undo = (Profile, former);
                     Status.Text = $"{Name(conflict.Loser)} now loads later and wins over {Name(conflict.Winner)}.";
+                    break;
+                case var off when off.StartsWith("off:", StringComparison.Ordinal):
+                    Profile.Enabled.Remove(off[4..]);
+                    library.Save();
+                    Status.Text = $"Turned off {Name(off[4..])}.";
                     break;
                 default:
                     Profile.Ignored.Add(conflict.Id);

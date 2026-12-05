@@ -126,7 +126,7 @@ internal sealed class SavesWindow : EditDialog
 
 internal sealed class ConflictsWindow : EditDialog
 {
-    /// <summary>What the player picked for which conflict: keep, swap or fine. The window closes so the list can be redone.</summary>
+    /// <summary>What the player picked for which conflict: keep, swap, off:key or fine. The window closes so the list can be redone.</summary>
     public (Conflict Conflict, string Action)? Choice { get; private set; }
 
     internal ConflictsWindow(Window owner, Library library, IReadOnlyList<Conflict> conflicts)
@@ -165,6 +165,9 @@ internal sealed class ConflictsWindow : EditDialog
                     Action(actions, conflict, "keep", $"Keep {Name(conflict.Winner)} winning", "Autosort keeps this from now on");
                     Action(actions, conflict, "swap", $"Let {Name(conflict.Loser)} win", "Moves it later, and Autosort keeps that");
                 }
+                if (conflict.Kind == ConflictKind.Incompatible && !conflict.Decided)
+                    foreach (var key in new[] { conflict.Loser, conflict.Winner })
+                        Action(actions, conflict, "off:" + key, $"Turn off {Name(key)}", "Takes it out of this profile");
                 if (!conflict.Decided)
                     Action(actions, conflict, "fine", "It's fine", "Moves this to Sorted out");
                 if (actions.Children.Count != 0)
@@ -386,6 +389,19 @@ internal sealed class SettingsWindow : EditDialog
             Rescan |= !library.State.SkipLuaMods;
         };
         Add(skipLua);
+        if (library.State.Removed.Count != 0)
+        {
+            var restore = new Button { Content = $"Show removed mods ({library.State.Removed.Count})" };
+            ToolTip.SetTip(restore, "Mods you removed from the library come back on the next Find new mods");
+            restore.Click += (_, _) =>
+            {
+                library.Restore();
+                restore.Content = "Removed mods come back on the next Find new mods";
+                restore.IsEnabled = false;
+                Rescan = true;
+            };
+            Add(restore);
+        }
 
         Add(new TextBlock { Text = "Saves and the strict sandbox are set per profile, with the gear next to its name.", Classes = { "Quiet" }, TextWrapping = TextWrapping.Wrap });
 

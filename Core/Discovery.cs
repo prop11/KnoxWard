@@ -13,7 +13,7 @@ public sealed record Mod(string Key, string Name, string Source, string ModId, s
     string[]? LoadAfter = null, string[]? LoadBefore = null, ModRole Role = ModRole.Other, string[]? Incompatible = null)
 {
     public bool Package => Kind is ModKind.Game or ModKind.ZombieBuddy;
-    public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
+    public string Origin => WorkshopId is null ? $"Local files: {Discovery.Place(Source)}" : $"Steam Workshop #{WorkshopId}";
 }
 
 /// <summary>OldMods are mods with only a Build 41 layout, which Build 42 doesn't list at all.</summary>
@@ -32,6 +32,23 @@ public static class Discovery
     public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
     /// <summary>The installed game's build, once a game log has named it. Version folders newer than it are skipped, as the game does.</summary>
     public static string? Build { get; set; }
+
+    /// <summary>
+    /// Where a local mod lives, short enough for a list row. Copies of one mod often share a name, so this is what
+    /// tells them apart. Under the Zomboid folder it starts there, and a Workshop upload folder drops its
+    /// Contents\mods part: Zomboid\Workshop\MP_Optim > MPOptimiser.
+    /// </summary>
+    public static string Place(string source, string? home = null)
+    {
+        home = Path.GetFullPath(home ?? UserZomboid);
+        var path = Path.GetFullPath(source);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (path.StartsWith(home + Path.DirectorySeparatorChar, comparison))
+            path = Path.Combine(Path.GetFileName(home), Path.GetRelativePath(home, path));
+        var contents = $"{Path.DirectorySeparatorChar}Contents{Path.DirectorySeparatorChar}mods{Path.DirectorySeparatorChar}";
+        var cut = path.IndexOf(contents, comparison);
+        return cut < 0 ? path : $"{path[..cut]} > {path[(cut + contents.Length)..]}";
+    }
 
     public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
     {

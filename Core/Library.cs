@@ -120,6 +120,8 @@ public sealed class LibraryEntry
     public string? Latest { get; set; }
     public string? Issue { get; set; }
     public bool Missing { get; set; }
+    /// <summary>When the mod first showed up in the library.</summary>
+    public DateTimeOffset? Added { get; set; }
     public ConcurrentDictionary<string, Revision> Revisions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Revision? Current => Latest is null ? null : Revisions.GetValueOrDefault(Latest);
 }
@@ -143,7 +145,11 @@ public sealed class Profile
     public HashSet<string> Ignored { get; set; } = [];
     /// <summary>The mods that caused errors in the last game session, most first.</summary>
     public List<ModErrors> Errors { get; set; } = [];
+    /// <summary>How the mod library is sorted for this profile.</summary>
+    public ModSort Sort { get; set; }
 }
+
+public enum ModSort { EnabledFirst, Name, NameDescending, Newest, Oldest, Type, Status }
 
 public sealed class LibraryState
 {
@@ -159,6 +165,8 @@ public sealed class LibraryState
     /// <summary>The game build from the newest game log, such as 42.23.0.</summary>
     public string? GameBuild { get; set; }
     public List<Profile> Profiles { get; init; } = [new()];
+    /// <summary>Mods the player removed while their files were still there, kept out of the library until restored.</summary>
+    public HashSet<string> Removed { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public ConcurrentDictionary<string, LibraryEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -177,14 +185,66 @@ public sealed class Library(string root, IAntivirus scanner)
         State.Game ??= discovery.Game;
         foreach (var mod in discovery.Mods)
         {
+            if (State.Removed.Contains(mod.Key))
+                continue;
             if (State.Entries.TryGetValue(mod.Key, out var entry))
                 entry.Mod = mod;
             else
-                State.Entries.TryAdd(mod.Key, new() { Mod = mod });
+                State.Entries.TryAdd(mod.Key, new() { Mod = mod, Added = DateTimeOffset.Now });
         }
         foreach (var entry in State.Entries.Values)
+        {
             entry.Missing = !File.Exists(entry.Mod.Source) && !Directory.Exists(entry.Mod.Source);
+            // Entries from before Added existed get the age of their files, which is close enough for sorting
+            entry.Added ??= Installed(entry.Mod.Source);
+        }
         Save();
+    }
+
+    private static DateTimeOffset Installed(string source)
+    {
+        var info = Directory.Exists(source) ? new DirectoryInfo(source) : (FileSystemInfo)new FileInfo(source);
+        return info.Exists ? new DateTimeOffset(info.CreationTimeUtc < info.LastWriteTimeUtc ? info.CreationTimeUtc : info.LastWriteTimeUtc) : DateTimeOffset.Now;
+    }
+
+    /// <summary>
+    /// Takes mods out of the library and every profile, with KnoxWard's copies of them. Mod files still on disk are
+    /// left alone and stay out of the library until <see cref="Restore"/>; mods whose files are gone are just forgotten.
+    /// </summary>
+    public int Remove(IEnumerable<LibraryEntry> entries)
+    {
+        var count = 0;
+        foreach (var entry in entries.ToArray())
+        {
+            if (!State.Entries.TryRemove(entry.Mod.Key, out _))
+                continue;
+            count++;
+            if (!entry.Missing)
+                State.Removed.Add(entry.Mod.Key);
+            foreach (var profile in State.Profiles)
+            {
+                profile.Enabled.Remove(entry.Mod.Key);
+                profile.Order.Remove(entry.Mod.Key);
+                profile.Rules.RemoveAll(rule => rule.Split('|').Contains(entry.Mod.Key));
+            }
+            try
+            {
+                if (Directory.Exists(Packages(entry.Mod.Key)))
+                    Directory.Delete(Packages(entry.Mod.Key), true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        Save();
+        return count;
+    }
+
+    /// <summary>Lets removed mods back in; the next Find new mods picks them up.</summary>
+    public int Restore()
+    {
+        var count = State.Removed.Count;
+        State.Removed.Clear();
+        Save();
+        return count;
     }
 
     /// <summary>Moves the profile's folder, saves included, to the Recycle Bin. The normal game's saves stay where they are.</summary>
@@ -384,15 +444,30 @@ public sealed class Library(string root, IAntivirus scanner)
             var pin = profile.Enabled.GetValueOrDefault(entry.Mod.Key);
             var mod = pin is null ? entry.Mod : entry.Revisions.GetValueOrDefault(pin)?.Mod ?? entry.Mod;
             if (mod.Package && !byId.TryAdd(mod.ModId, mod.Key) && byId[mod.ModId] != mod.Key)
-                throw new InvalidDataException($"Two packages provide {mod.ModId}. Enable just one version.");
+                throw new InvalidDataException($"Two copies of {mod.Name} are on:\n- {State.Entries.GetValueOrDefault(byId[mod.ModId])?.Mod.Origin ?? byId[mod.ModId]}\n- {mod.Origin}\nTurn one of them off.");
             foreach (var dependency in mod.Requires)
             {
                 var candidates = State.Entries.Values.Where(candidate => candidate.Mod.Package
                     && candidate.Mod.ModId.Equals(dependency, StringComparison.OrdinalIgnoreCase)).ToArray();
                 var enabled = candidates.Where(candidate => profile.Enabled.ContainsKey(candidate.Mod.Key)).ToArray();
-                if (enabled.Length > 1 || (enabled.Length == 0 && candidates.Length > 1))
-                    throw new InvalidDataException($"{mod.Name} has multiple providers for {dependency}. Enable the intended provider.");
-                var match = enabled.FirstOrDefault() ?? candidates.FirstOrDefault();
+                // With none of them on, the Workshop copy is the one people mean; local copies are for testing
+                var installed = candidates.Where(candidate => !candidate.Missing).ToArray();
+                var workshop = installed.Where(candidate => candidate.Mod.WorkshopId is not null).ToArray();
+                var match = enabled.Length switch
+                {
+                    1 => enabled[0],
+                    0 when installed.Length == 1 => installed[0],
+                    0 when workshop.Length == 1 => workshop[0],
+                    0 when installed.Length == 0 && candidates.Length == 1 => candidates[0],
+                    _ => null
+                };
+                if (match is null && candidates.Length > 1)
+                {
+                    var copies = enabled.Length > 1 ? enabled : installed.Length > 1 ? installed : candidates;
+                    throw new InvalidDataException($"{mod.Name} needs {dependency}, and {(enabled.Length > 1 ? $"{enabled.Length} copies of it are on" : $"there are {copies.Length} copies of it")}:\n"
+                        + string.Join("\n", copies.Select(copy => "- " + copy.Mod.Origin))
+                        + $"\n{(enabled.Length > 1 ? "Turn off all but the one you want." : "Turn on the one you want.")}");
+                }
                 if (match is null)
                     throw new MissingDependencyException(mod.Name, dependency);
                 Add(match);

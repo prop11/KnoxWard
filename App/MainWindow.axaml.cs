@@ -245,7 +245,8 @@ public partial class MainWindow : Window
         var search = SearchText;
         Placeholder.IsVisible = search.Length == 0;
         var order = ordering ? LoadOrder.Current(library, Profile) : [];
-        var view = (ordering ? (IEnumerable<LibraryEntry>)order : library.State.Entries.Values).Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
+        UpdateClashes();
+        IEnumerable<ModRow> view = (ordering ? (IEnumerable<LibraryEntry>)order : library.State.Entries.Values).Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
             .Where(entry => importing || ordering || filter switch
             {
                 LibraryFilter.Java => entry.Mod.Kind != ModKind.Game,
@@ -256,27 +257,32 @@ public partial class MainWindow : Window
             .Where(entry => search.Length == 0 || entry.Mod.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || (entry.Mod.WorkshopId?.Contains(search, StringComparison.Ordinal) ?? false)
                 || entry.Mod.ModId.Contains(search, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(entry => Profile.Enabled.ContainsKey(entry.Mod.Key))
-            .ThenBy(entry => ordering ? "" : entry.Mod.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(entry => new ModRow(this, entry)).ToArray();
+            .Select(entry => new ModRow(this, entry));
+        view = ordering ? view : Sorted(view, Profile.Sort);
+        var rows = view.ToArray();
         if (ordering)
         {
             var places = order.Select((entry, place) => (entry.Mod.Key, place)).ToDictionary(item => item.Key, item => item.place + 1);
-            foreach (var row in view)
+            foreach (var row in rows)
                 row.Position = places[row.Entry.Mod.Key];
         }
-        Mods.ItemsSource = view;
+        Mods.ItemsSource = rows;
         if (keep is not null)
-            Mods.SelectedItem = view.FirstOrDefault(row => row.Entry.Mod.Key == keep);
+            Mods.SelectedItem = rows.FirstOrDefault(row => row.Entry.Mod.Key == keep);
         ProfileName.Text = Profile.Name;
         SandboxPolicy.Text = !Profile.Strict ? "Steam on  /  only Java mods you allow are loaded"
             : Profile.Internet ? "Strict sandbox  /  outbound Internet allowed" : "Strict sandbox  /  network blocked";
         Heading.Text = importing ? "Import mods" : ordering ? "Load order" : "Mod library";
-        Summary.Text = ordering ? $"{order.Count} mods  /  drag to change the order" : importing ? $"{view.Length} available  /  {selected.Count} selected" : $"{view.Length} shown  /  {Profile.Enabled.Count} enabled";
+        Summary.Text = ordering ? $"{order.Count} mods  /  drag to change the order" : importing ? $"{rows.Length} available  /  {selected.Count} selected" : $"{rows.Length} shown  /  {Profile.Enabled.Count} enabled";
         ImportActions.IsVisible = JarButton.IsVisible = importing;
         LibraryFilters.IsVisible = !importing && !ordering;
         OrderActions.IsVisible = ordering;
-        UpdateClashes();
+        SortBox.IsVisible = !ordering;
+        if (SortBox.SelectedIndex != (int)Profile.Sort)
+            SortBox.SelectedIndex = (int)Profile.Sort;
+        var gone = library.State.Entries.Values.Count(entry => entry.Missing);
+        RemoveMissingButton.IsVisible = !ordering && !importing && gone != 0;
+        RemoveMissingButton.Content = $"Remove missing ({gone})";
         UndoButton.IsVisible = undo?.Profile == Profile;
         BulkButton.IsEnabled = selected.Count != 0;
         RenderPause();
@@ -290,7 +296,7 @@ public partial class MainWindow : Window
         ReviewMods.Tag = filter == LibraryFilter.Review ? "Active" : null;
         var needsReview = library.State.Entries.Values.Count(NeedsReview);
         ReviewMods.Content = needsReview == 0 ? "Needs review" : $"Needs review ({needsReview})";
-        EmptyLibrary.IsVisible = view.Length == 0;
+        EmptyLibrary.IsVisible = rows.Length == 0;
         EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : importing ? "No mods to import" : ordering ? "Enable some mods first" : "No mods in this view";
         RenderDetails();
     }
@@ -332,6 +338,9 @@ public partial class MainWindow : Window
         RollbackButton.IsVisible = entry is not null && PreviousApproved(entry) is not null;
         LatestButton.IsVisible = entry is not null && Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not null;
         WorkshopButton.IsVisible = entry?.Mod.WorkshopId is not null;
+        FolderButton.IsVisible = entry is { Missing: false };
+        RemoveButton.IsVisible = entry is not null && !importing && !ordering;
+        RemoveButton.IsEnabled = !working;
         if (entry is null)
         {
             DetailsTitle.Text = "No mod selected";
@@ -349,7 +358,9 @@ public partial class MainWindow : Window
         ReviewCard.IsVisible = true;
         ToolTip.SetTip(AccessReport, null);
         DetailsTitle.Text = entry.Mod.Name;
-        var details = new List<string> { entry.Mod.Origin + (entry.Mod.WorkshopId is null ? "" : $" #{entry.Mod.WorkshopId}") };
+        var details = entry.Mod.WorkshopId is null ? new List<string> { "Local files", entry.Mod.Source } : [entry.Mod.Origin];
+        if (entry.Added is { } added)
+            details.Add($"In your library since {added.LocalDateTime:d MMM yyyy}");
         if (entry.Mod.Requires.Length > 0)
             details.Add("Requires " + string.Join(", ", entry.Mod.Requires));
         if (entry.Mod.MinBuild is not null || entry.Mod.MaxBuild is not null)
@@ -432,6 +443,7 @@ public partial class MainWindow : Window
         var (wanted, note) = await PickVersions(entries);
         var (added, leftOut) = library.EnableAll(Profile, wanted);
         Refresh();
+        StartIndexing();
         Status.Text = $"Enabled {added} {(added == 1 ? "mod" : "mods")} in {Profile.Name}."
             + (leftOut == 0 ? "" : $" {leftOut} left out: a second copy of another mod, or something they need is missing.") + note;
     }
@@ -493,13 +505,27 @@ public partial class MainWindow : Window
             Status.Text = "Kept the other version.";
             return;
         }
+        // The game loads one mod per ID, so turning on another copy, such as a local test build, swaps it in
+        var copies = entry.Mod.Package && !Profile.Enabled.ContainsKey(entry.Mod.Key)
+            ? Profile.Enabled.Keys.Select(key => library.State.Entries.GetValueOrDefault(key)).OfType<LibraryEntry>()
+                .Where(other => other.Mod.Package && other.Mod.Key != entry.Mod.Key && other.Mod.ModId.Equals(entry.Mod.ModId, StringComparison.OrdinalIgnoreCase)).ToArray()
+            : [];
+        if (copies.Length != 0 && !fixture && !await EditDialog.Confirm(this, "Use this copy?",
+                $"Another copy of {entry.Mod.Name} is on:\n{string.Join("\n", copies.Select(copy => "- " + copy.Mod.Origin))}\n\nUse this one instead?\n- {entry.Mod.Origin}", "Use this copy"))
+            return;
+        foreach (var copy in copies)
+            Profile.Enabled.Remove(copy.Mod.Key);
         var enabled = !Profile.Enabled.Remove(entry.Mod.Key);
         if (enabled)
             Profile.Enabled[entry.Mod.Key] = null;
         library.Save();
         Refresh(entry.Mod.Key);
         if (enabled)
-            Status.Text = $"{entry.Mod.Name} enabled in {Profile.Name}.";
+            StartIndexing();
+        if (enabled)
+            Status.Text = copies.Length != 0 ? $"Now using {entry.Mod.Origin} for {entry.Mod.Name} in {Profile.Name}."
+                : $"{entry.Mod.Name} enabled in {Profile.Name}."
+                + (IncompatibleWith(entry) is { } other ? $" It says it doesn't work with {other.Mod.Name}, which is on." : "");
     }
 
     private async void ImportJar(object sender, RoutedEventArgs e)
@@ -777,6 +803,72 @@ public partial class MainWindow : Window
         if (Current?.Mod.WorkshopId is { } item)
             Workshop(item);
     }
+
+    private void OpenSelectedFolder(object sender, RoutedEventArgs e)
+    {
+        if (Current is { Missing: false } entry)
+            OpenUri(Directory.Exists(entry.Mod.Source) ? entry.Mod.Source : Path.GetDirectoryName(entry.Mod.Source)!);
+    }
+
+    private async void RemoveSelected(object sender, RoutedEventArgs e)
+    {
+        if (working || Current is not { } entry)
+            return;
+        var used = library.State.Profiles.Count(profile => profile.Enabled.ContainsKey(entry.Mod.Key));
+        if (!fixture && !await EditDialog.Confirm(this, $"Remove {entry.Mod.Name}?",
+                (used == 0 ? "" : $"It's on in {used} {(used == 1 ? "profile" : "profiles")}, and comes out of {(used == 1 ? "it" : "them")}. ")
+                + (entry.Missing ? "Its files are already gone, so KnoxWard just forgets it."
+                    : "Its files stay where they are, and Find new mods won't bring it back. To get it back, use Show removed mods in Settings."),
+                "Remove"))
+            return;
+        library.Remove([entry]);
+        Refresh();
+        Status.Text = $"Removed {entry.Mod.Name} from the library.";
+    }
+
+    private async void RemoveMissing(object sender, RoutedEventArgs e)
+    {
+        var gone = library.State.Entries.Values.Where(entry => entry.Missing).ToArray();
+        if (working || gone.Length == 0)
+            return;
+        if (!fixture && !await EditDialog.Confirm(this, "Remove missing mods?",
+                $"{gone.Length} {(gone.Length == 1 ? "mod's files are" : "mods' files are")} gone, such as {string.Join(", ", gone.Take(3).Select(entry => entry.Mod.Name))}. "
+                + "KnoxWard forgets them and takes them out of every profile. If you install one again, it shows up as new.", "Remove"))
+            return;
+        var count = library.Remove(gone);
+        Refresh();
+        Status.Text = $"Removed {count} missing {(count == 1 ? "mod" : "mods")}.";
+    }
+
+    private void ChangeSort(object? sender, SelectionChangedEventArgs e)
+    {
+        if (Mods is null || SortBox.SelectedIndex < 0 || (ModSort)SortBox.SelectedIndex == Profile.Sort)
+            return;
+        Profile.Sort = (ModSort)SortBox.SelectedIndex;
+        library.Save();
+        Refresh();
+    }
+
+    private static IEnumerable<ModRow> Sorted(IEnumerable<ModRow> rows, ModSort sort)
+    {
+        var byName = StringComparer.OrdinalIgnoreCase;
+        return sort switch
+        {
+            ModSort.Name => rows.OrderBy(row => row.Name, byName),
+            ModSort.NameDescending => rows.OrderByDescending(row => row.Name, byName),
+            ModSort.Newest => rows.OrderByDescending(row => row.Entry.Added ?? DateTimeOffset.MinValue).ThenBy(row => row.Name, byName),
+            ModSort.Oldest => rows.OrderBy(row => row.Entry.Added ?? DateTimeOffset.MaxValue).ThenBy(row => row.Name, byName),
+            ModSort.Type => rows.OrderBy(row => row.Type, byName).ThenBy(row => row.Name, byName),
+            ModSort.Status => rows.OrderBy(row => row.Status, byName).ThenBy(row => row.Name, byName),
+            _ => rows.OrderByDescending(row => row.Enabled).ThenBy(row => row.Name, byName)
+        };
+    }
+
+    /// <summary>An enabled mod that this one, or the other one, says it doesn't work with.</summary>
+    private LibraryEntry? IncompatibleWith(LibraryEntry entry) => Profile.Enabled.Keys.Select(key => library.State.Entries.GetValueOrDefault(key)).OfType<LibraryEntry>()
+        .FirstOrDefault(other => other.Mod.Key != entry.Mod.Key
+            && ((entry.Mod.Incompatible ?? []).Contains(other.Mod.ModId, StringComparer.OrdinalIgnoreCase)
+                || (other.Mod.Incompatible ?? []).Contains(entry.Mod.ModId, StringComparer.OrdinalIgnoreCase)));
 
     // Once per profile, and only if there is anything to bring in
     private async Task AskAboutSaves(Profile profile)
@@ -1179,9 +1271,11 @@ public partial class MainWindow : Window
     {
         public LibraryEntry Entry { get; } = entry;
         public string Name => Entry.Mod.Name;
-        public string Origin => Entry.Mod.Origin + (Entry.Mod.WorkshopId is null ? "" : $"  #{Entry.Mod.WorkshopId}");
+        public string Origin => Entry.Mod.Origin;
+        public string Folder => Entry.Mod.Source;
         public string Type => Entry.Mod.Kind switch { ModKind.Game => "Game mod", ModKind.Agent => "Java agent", ModKind.Library => "Java library", _ => "ZombieBuddy" };
         public bool Selectable => window.importing;
+        public bool Enabled => window.Profile.Enabled.ContainsKey(Entry.Mod.Key);
         public bool Movable => window.ordering;
         public int Position { get; set; }
         public string KindGlyph => Entry.Mod.Kind switch { ModKind.Game => "\uE7FC", ModKind.Agent => "\uE945", ModKind.Library => "\uE8F1", _ => "\uE7B8" };
@@ -1190,7 +1284,7 @@ public partial class MainWindow : Window
         public bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
         public string Status => GameBuild.Problem(Entry.Mod, window.library.State.GameBuild) is not null ? "Wrong game build"
             : window.Profile.Enabled.ContainsKey(Entry.Mod.Key) && window.Profile.Errors.Any(error => error.Key == Entry.Mod.Key) && !window.ordering ? "Had errors"
-            : window.ordering && window.clashes.Any(conflict => !conflict.Decided && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
+            : window.clashes.Any(conflict => !conflict.Decided && (window.ordering || !conflict.Fixable) && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
             : Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"

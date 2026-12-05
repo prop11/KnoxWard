@@ -220,6 +220,12 @@ try
         Require(window.Mods.Items.OfType<MainWindow.ModRow>().Single(row => row.Entry.Mod.Key == "fixture-map").Status == "Enabled", "A Lua mod is waiting for a scan it doesn't need.");
         Click("Disable all");
         Click("All mods");
+        window.SortBox.SelectedIndex = (int)ModSort.NameDescending;
+        Dispatcher.UIThread.RunJobs();
+        Require(profile.Sort == ModSort.NameDescending && window.Mods.Items.OfType<MainWindow.ModRow>().Select(row => row.Entry.Mod.Key).SequenceEqual(["fixture-buddy", "fixture-view", "fixture-limbs", "fixture-map", "fixture-agent", "fixture-patch"]),
+            "Sorting by name didn't reorder the library, or wasn't kept for the profile.");
+        window.SortBox.SelectedIndex = (int)ModSort.EnabledFirst;
+        Dispatcher.UIThread.RunJobs();
         Select("fixture-patch");
         Dispatcher.UIThread.RunJobs();
         Require(!window.ToggleButton.IsEnabled, "A mod with a missing dependency could be enabled.");
