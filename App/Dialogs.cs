@@ -84,7 +84,8 @@ internal sealed class SavesWindow : EditDialog
     public bool Share => share.IsChecked == true;
     public SaveGame[] Chosen => Share ? [] : list.Children.OfType<CheckBox>().Where(box => box.IsChecked == true).Select(box => (SaveGame)box.Tag!).ToArray();
 
-    internal SavesWindow(Window owner, Profile profile, IReadOnlyList<SaveGame> saves)
+    /// <summary>Without cancel, the first time a profile is asked about saves, which needs an answer.</summary>
+    internal SavesWindow(Window owner, Profile profile, IReadOnlyList<SaveGame> saves, bool cancel = false)
         : base(owner, $"Saves for {profile.Name}", "")
     {
         var separate = new RadioButton { Content = "Keep this profile's saves separate", FontWeight = FontWeight.SemiBold, IsChecked = profile.ShareSaves != true || profile.Strict };
@@ -117,15 +118,67 @@ internal sealed class SavesWindow : EditDialog
         });
         Update();
         separate.IsCheckedChanged += (_, _) => Update();
-        Buttons("Continue", cancel: false);
+        Buttons(cancel ? "Save" : "Continue", cancel);
 
         void Update() => holder.IsVisible = !Share && saves.Count != 0;
     }
 }
 
-internal sealed class SettingsWindow : EditDialog
+internal sealed class ProfileWindow : EditDialog
 {
     public bool ChooseSaves { get; private set; }
+
+    internal ProfileWindow(Window owner, Library library, Profile profile)
+        : base(owner, $"{profile.Name} settings", "")
+    {
+        Add(new TextBlock { Text = "Saves", FontWeight = FontWeight.SemiBold });
+        var own = ProfileSaves.CountOwn(library, profile);
+        var current = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        Add(current);
+        var saves = new Button { Content = "Change saves" };
+        saves.Click += (_, _) =>
+        {
+            ChooseSaves = true;
+            Close();
+        };
+        Add(saves);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Add(new TextBlock { Text = "Strict sandbox", FontWeight = FontWeight.SemiBold });
+            Add(new TextBlock { Text = "Runs a private copy of the game that can't reach your other files. Steam and multiplayer don't work in it, so it is for single-player.", TextWrapping = TextWrapping.Wrap });
+            var strict = new CheckBox { Content = "Use the strict sandbox", IsChecked = profile.Strict };
+            Add(strict);
+            var network = new CheckBox { Content = "Allow outbound Internet in the sandbox", IsChecked = profile.Internet, IsEnabled = profile.Strict };
+            strict.Click += (_, _) =>
+            {
+                profile.Strict = network.IsEnabled = strict.IsChecked == true;
+                library.Save();
+                Describe();
+            };
+            network.Click += async (_, _) =>
+            {
+                if (network.IsChecked == true && !await Confirm(this, "Allow outbound Internet?", "Every enabled mod in this profile will be able to make outbound Internet connections.", "Allow Internet"))
+                    network.IsChecked = false;
+                profile.Internet = network.IsChecked == true;
+                library.Save();
+            };
+            Add(network);
+        }
+        Describe();
+        var close = new Button { Content = "Done", Classes = { "Primary" }, IsDefault = true, IsCancel = true };
+        close.Click += (_, _) => Close();
+        Add(close);
+
+        // The strict sandbox can't reach the normal saves, so sharing waits until it is off
+        void Describe() => current.Text = profile.ShareSaves == true && profile.Strict ? "Shares the normal game's saves, but not while the strict sandbox is on."
+            : profile.ShareSaves == true ? "Uses the normal game's saves."
+            : own == 0 ? "Has its own saves, none yet." : $"Has its own saves: {own}.";
+    }
+}
+
+internal sealed class SettingsWindow : EditDialog
+{
     public bool Rescan { get; private set; }
     public NewVersion? Update { get; private set; }
     public bool AppMenuChanged { get; private set; }
@@ -162,35 +215,7 @@ internal sealed class SettingsWindow : EditDialog
         };
         Add(skipLua);
 
-        var saves = new Button { Content = $"Choose saves for {profile.Name}" };
-        saves.Click += (_, _) =>
-        {
-            ChooseSaves = true;
-            Close();
-        };
-        Add(saves);
-
-        if (OperatingSystem.IsWindows())
-        {
-            Add(new TextBlock { Text = $"Strict sandbox for {profile.Name}", FontWeight = FontWeight.SemiBold });
-            Add(new TextBlock { Text = "Runs a private copy of the game that can't reach your other files. Steam and multiplayer don't work in it, so it is for single-player.", TextWrapping = TextWrapping.Wrap });
-            var strict = new CheckBox { Content = "Use the strict sandbox", IsChecked = profile.Strict };
-            Add(strict);
-            var network = new CheckBox { Content = "Allow outbound Internet in the sandbox", IsChecked = profile.Internet, IsEnabled = profile.Strict };
-            strict.Click += (_, _) =>
-            {
-                profile.Strict = network.IsEnabled = strict.IsChecked == true;
-                library.Save();
-            };
-            network.Click += async (_, _) =>
-            {
-                if (network.IsChecked == true && !await Confirm(this, "Allow outbound Internet?", "Every enabled mod in this profile will be able to make outbound Internet connections.", "Allow Internet"))
-                    network.IsChecked = false;
-                profile.Internet = network.IsChecked == true;
-                library.Save();
-            };
-            Add(network);
-        }
+        Add(new TextBlock { Text = "Saves and the strict sandbox are set per profile, with the gear next to its name.", Classes = { "Quiet" }, TextWrapping = TextWrapping.Wrap });
 
         Add(new TextBlock { Text = "Steam Play shortcut", FontWeight = FontWeight.SemiBold });
         var steamStatus = new TextBlock { Text = SteamStatus(), TextWrapping = TextWrapping.Wrap };

@@ -724,7 +724,7 @@ public partial class MainWindow : Window
             await ChooseSaves(profile, saves);
     }
 
-    private async Task ChooseSaves(Profile profile, IReadOnlyList<SaveGame> saves)
+    private async Task ChooseSaves(Profile profile, IReadOnlyList<SaveGame> saves, bool cancel = false)
     {
         if (working)
             return;
@@ -733,7 +733,7 @@ public partial class MainWindow : Window
             Status.Text = "Close the game before changing its saves.";
             return;
         }
-        var window = new SavesWindow(this, profile, saves);
+        var window = new SavesWindow(this, profile, saves, cancel);
         // A Steam launch that arrives now waits for the answer
         working = true;
         bool accepted;
@@ -775,6 +775,17 @@ public partial class MainWindow : Window
         library.Save();
         RefreshProfiles(added.Id);
         await AskAboutSaves(added);
+    }
+
+    private async void ShowProfileSettings(object sender, RoutedEventArgs e)
+    {
+        if (working || (sender as Control)?.DataContext is not Profile profile)
+            return;
+        var settings = new ProfileWindow(this, library, profile);
+        await settings.ShowDialog(this);
+        Refresh();
+        if (settings.ChooseSaves)
+            await ChooseSaves(profile, ProfileSaves.Find(), cancel: true);
     }
 
     private async void DeleteProfile(object sender, RoutedEventArgs e)
@@ -933,8 +944,6 @@ public partial class MainWindow : Window
         if (settings.AppMenuChanged)
             AppMenu.Apply(library.State.InAppMenu, library.Root);
         Refresh();
-        if (settings.ChooseSaves)
-            await ChooseSaves(Profile, ProfileSaves.Find());
         if (settings.Rescan)
             await ScanLibrary();
     }

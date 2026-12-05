@@ -54,10 +54,14 @@
         </StackPanel>
         <ListBox x:Name="Profiles" SelectionChanged="ChangeProfile" AutomationProperties.Name="Profiles">
           <ListBox.ItemTemplate><DataTemplate>
-            <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="2,4">
               <TextBlock Text="&#xE77B;" Width="26" Classes="IconText" Foreground="{StaticResource Blue}"/>
               <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold"/>
-              <Button Grid.Column="2" Click="DeleteProfile" Classes="TextButton" Padding="5,1" Margin="4,-3,-4,-3" ToolTip.Tip="Delete profile" AutomationProperties.Name="Delete profile">
+              <Button Grid.Column="2" Click="ShowProfileSettings" Classes="TextButton" Padding="5,1" Margin="4,-3,0,-3" ToolTip.Tip="Profile settings" AutomationProperties.Name="Profile settings"
+                      IsVisible="{Binding $parent[ListBoxItem].IsSelected}">
+                <TextBlock Text="&#xE713;" Classes="IconText" FontSize="13"/>
+              </Button>
+              <Button Grid.Column="3" Click="DeleteProfile" Classes="TextButton" Padding="5,1" Margin="4,-3,-4,-3" ToolTip.Tip="Delete profile" AutomationProperties.Name="Delete profile">
                 <Button.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="$parent[ListBoxItem].IsSelected"/>

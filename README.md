@@ -56,7 +56,7 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 5. **Use previous allowed version** pins an older copy to the profile.
 6. To delete a profile, select it and press the bin icon next to its name. Its saves and settings go to the Recycle Bin, or Trash on Linux.
 
-KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. **Settings** can change it later, and a profile's own saves come back when you stop sharing.
+KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. To change it later, select the profile and press the gear next to its name, then **Change saves**. A profile's own saves come back when you stop sharing.
 
 ### Mod updates
 
@@ -97,7 +97,7 @@ Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java
 
 ### Strict sandbox
 
-A profile can use a Windows AppContainer instead (**Settings**). The game then runs from a private copy that can't reach your other files, with networking off by default. Steam and multiplayer don't work in it. The first launch copies the game and can take several minutes.
+A profile can use a Windows AppContainer instead (the gear next to the profile's name). The game then runs from a private copy that can't reach your other files, with networking off by default. Steam and multiplayer don't work in it. The first launch copies the game and can take several minutes.
 
 KnoxWard's data is in `%LOCALAPPDATA%\KnoxWard` on Windows and `~/.local/share/KnoxWard` on Linux.
 

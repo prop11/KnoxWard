@@ -46,6 +46,9 @@ try
     Save(window, "update-offered", show: false);
     Require(!window.GetVisualDescendants().OfType<Button>().Any(item => item.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(item) == "Delete profile"),
         "The only profile could be deleted.");
+    Click("Profile settings");
+    Save(window.OwnedWindows.Single(), "profile-settings", show: false);
+    Answer("Done");
     library.State.Profiles.Add(new Profile { Name = "Vehicles only, summer", ShareSaves = false });
     library.State.SelectedProfile = library.State.Profiles[1].Id;
     window.RefreshProfiles(library.State.Profiles[1].Id);
@@ -93,6 +96,9 @@ try
     Dispatcher.UIThread.RunJobs();
     var saves = Enumerable.Range(1, 9).Select(day => new SaveGame($"2026-11-{30 - day:00}_18-08-05", "Sandbox", data, new DateTime(2026, 12, 5).AddDays(-day))).ToArray();
     Save(new SavesWindow(window, profile, saves), "saves");
+    var changing = new SavesWindow(window, profile, saves, cancel: true);
+    Save(changing, "saves-change");
+    Require(changing.GetVisualDescendants().OfType<Button>().Any(item => Equals(item.Content, "Cancel")), "Changing saves later can't be cancelled.");
     Save(new SettingsWindow(window, library, profile, () => Task.FromResult<NewVersion?>(null)), "settings");
     Console.WriteLine("PASS window, filters, selection, enable all, missing dependencies, pause and dialogs");
 
