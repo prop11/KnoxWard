@@ -982,6 +982,20 @@ public partial class MainWindow : Window
                 return "Launch cancelled.";
             var plan = GameLaunch.Prepare(library, profile, choice.Versions);
             GameLaunch.StageGame(plan, progress);
+            var loading = choice.Versions.Select(version => version.Mod).ToArray();
+            if (LoadOrder.LastSave(plan.Cache, loading) is { Missing.Length: > 0 } save && $"{save.Name}|{string.Join(',', save.Missing.Order())}" is var offer && profile.NotAdded != offer)
+            {
+                var names = save.Missing.Select(id => loading.First(mod => mod.ModId == id).Name).ToArray();
+                var shared = profile.ShareSaves == true ? " The normal game uses this save too." : "";
+                if (await Dispatcher.UIThread.InvokeAsync(() => EditDialog.Confirm(this, "Add mods to your save?", $"Saves keep their own mod list, and your last one doesn't use {names.Length} of this profile's mods:\n\n"
+                        + string.Join("\n", names.Take(10)) + (names.Length > 10 ? $"\nand {names.Length - 10} more" : "") + $"\n\n{save.Name}{(shared.Length == 0 ? "" : "." + shared)}", "Add to save", no: "Not now")))
+                    LoadOrder.AddToSave(profile, plan.Cache, save.File, save.Missing, loading.Where(mod => mod.Package).Select(mod => mod.ModId));
+                else
+                {
+                    profile.NotAdded = offer;
+                    library.Save();
+                }
+            }
             token.ThrowIfCancellationRequested();
             var game = GameLaunch.Start(plan);
             await Dispatcher.UIThread.InvokeAsync(() => Watch(game, plan));

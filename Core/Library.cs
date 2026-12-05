@@ -133,6 +133,8 @@ public sealed class Profile
     public bool? ShareSaves { get; set; }
     public bool Internet { get; set; }
     public Dictionary<string, string?> Enabled { get; init; } = [];
+    /// <summary>The save and mods the player chose not to add, so they aren't asked every time.</summary>
+    public string? NotAdded { get; set; }
     /// <summary>The player's load order. Empty until they change it.</summary>
     public List<string> Order { get; set; } = [];
 }
@@ -187,6 +189,7 @@ public sealed class Library(string root, IAntivirus scanner)
             // Takes out the links to shared saves, so nothing can follow them
             profile.ShareSaves = false;
             ProfileSaves.Apply(this, profile, home);
+            GameLaunch.RemoveLinks(Path.Combine(ProfileFolder(profile), "game", "mods"));
             Trash.Move(ProfileFolder(profile));
         }
         State.Profiles.Remove(profile);

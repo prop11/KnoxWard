@@ -362,6 +362,24 @@ try
     GameLaunch.Prepare(library, sorting, (await library.Verify(sorting, _ => { })).Versions, home);
     Require(File.ReadAllText(ownSave).Contains("mod = Toolkit,\n    mod = NotInKnoxWard,\n    mod = Town,\n}", StringComparison.Ordinal), "The order did not reach an existing save, or changed its mods.");
 
+    var forgotten = CreateMod(Path.Combine(home, "mods", "Forgotten"), "Forgotten", "");
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    File.WriteAllText(ownSave, "VERSION = 1,\n\nmods\n{\n    mod = \\Town,\n    mod = Forgotten,\n}\n\nmaps\n{\n    map = Town,\n}\n");
+    var inUse = (await library.Verify(sorting, _ => { })).Versions;
+    var visible = GameLaunch.Prepare(library, sorting, inUse, home).Cache;
+    GameLaunch.Prepare(library, sorting, inUse, home);
+    var links = new DirectoryInfo(Path.Combine(visible, "mods")).EnumerateDirectories().Where(item => item.LinkTarget is not null).ToArray();
+    Require(links.Any(item => item.LinkTarget == forgotten) && !links.Any(item => item.LinkTarget!.Contains("sort", StringComparison.Ordinal)), "A save's mod would be lost, or an unused copy replaced one in use.");
+    File.WriteAllText(Path.Combine(visible, "latestSave.ini"), "World\r\nSandbox\r\n");
+    var last = LoadOrder.LastSave(visible, inUse.Select(version => version.Mod))!.Value;
+    Require(last.Missing.Length == inUse.Count - 1 && !last.Missing.Contains("Town"), "The save's missing mods were not found.");
+    LoadOrder.AddToSave(sorting, visible, ownSave, last.Missing, inUse.Select(version => version.Mod.ModId));
+    Require(LoadOrder.LastSave(visible, inUse.Select(version => version.Mod))!.Value.Missing.Length == 0 && File.ReadAllText(ownSave) is var added2
+        && added2.Contains("mod = Forgotten,", StringComparison.Ordinal) && added2.EndsWith("}\n\nmaps\n{\n    map = Town,\n}\n", StringComparison.Ordinal), "Mods were not added to the save properly.");
+    sorting.Strict = true;
+    GameLaunch.Prepare(library, sorting, inUse, home);
+    Require(!new DirectoryInfo(Path.Combine(visible, "mods")).EnumerateDirectories().Any(item => item.LinkTarget is not null) && Directory.Exists(forgotten), "The strict sandbox could reach the player's mods.");
+
     // Uses the real Recycle Bin, so not on someone's own PC
     if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CI") is not null)
     {
@@ -412,7 +430,14 @@ try
     Console.WriteLine("PASS discovery, dependencies, approvals, rollback, pause, resume, digest-scoped bypass and offline launch preparation");
     return 0;
 }
-finally { Directory.Delete(root, true); }
+finally
+{
+    // Links first, so the test's own mods are only removed from where they really are
+    foreach (var link in new DirectoryInfo(root).EnumerateDirectories("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+        .Where(item => item.LinkTarget is not null).ToArray())
+        link.Delete(recursive: false);
+    Directory.Delete(root, true);
+}
 
 static void Require(bool value, string detail)
 {

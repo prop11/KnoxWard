@@ -53,6 +53,7 @@ public static partial class GameLaunch
         var libraries = new List<string>();
         string? optimiser = null;
         StageMods(library, profile, revisions, cache, Path.Combine(root, "staged-mods.json"));
+        ShowLocalMods(library, profile, revisions, Path.Combine(cache, "mods"));
         foreach (var revision in revisions)
         {
             var mod = revision.Mod;
@@ -224,6 +225,35 @@ public static partial class GameLaunch
 
         string[] Hashes(VersionDecision decision) => library.State.Entries.Values.SelectMany(entry => entry.Revisions.Values)
             .Where(revision => revision.Mod.Package && revision.Decision == decision).SelectMany(library.JarHashes).Distinct().ToArray();
+    }
+
+    /// <summary>
+    /// When a save loads, the game takes every mod it can't find out of the save's list for good. The player's local mods
+    /// are only in the normal game's folder, so the ones this profile doesn't use are linked to stay findable. They're last
+    /// in line, so they never replace a mod that is in use.
+    /// </summary>
+    private static void ShowLocalMods(Library library, Profile profile, Revision[] revisions, string folder)
+    {
+        RemoveLinks(folder);
+        Directory.CreateDirectory(folder);
+        if (profile.Strict)
+            return;
+        var known = revisions.Select(revision => revision.Mod.ModId).Concat(library.State.Entries.Values.Where(entry => entry.Mod.WorkshopId is not null && !entry.Missing)
+            .Select(entry => entry.Mod.ModId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in library.State.Entries.Values.Where(entry => entry.Mod.Package && entry.Mod.WorkshopId is null && Directory.Exists(entry.Mod.Source)))
+        {
+            var link = Path.Combine(folder, "local-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(entry.Mod.Key)))[..16]);
+            if (known.Add(entry.Mod.ModId))
+                ProfileSaves.Link(link, entry.Mod.Source);
+        }
+    }
+
+    /// <summary>Takes out the links to the player's own mods. Only the links go, never what they lead to.</summary>
+    internal static void RemoveLinks(string folder)
+    {
+        if (Directory.Exists(folder))
+            foreach (var link in new DirectoryInfo(folder).EnumerateDirectories().Where(item => item.LinkTarget is not null).ToArray())
+                link.Delete(recursive: false);
     }
 
     private static void RemoveOldCode(string folder)

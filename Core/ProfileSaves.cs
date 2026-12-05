@@ -117,7 +117,7 @@ public static class ProfileSaves
             File.Copy(source, target, true);
     }
 
-    private static void Link(string link, string target)
+    internal static void Link(string link, string target)
     {
         if (!OperatingSystem.IsWindows())
         {

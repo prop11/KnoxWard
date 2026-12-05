@@ -66,6 +66,8 @@ KnoxWard asks about saves when it first opens and when you add a profile. Keep t
 
 When two mods change the same thing, the one that loads later wins. In **Load order**, drag mods to where you want them, or use Alt+Up and Alt+Down. **Autosort** puts frameworks first, then maps and tiles, other mods, add-ons that change those, and translations last. It follows the rules mods set themselves and otherwise keeps your order. **Undo** takes back the last change.
 
+Zomboid saves keep their own mod list. If your last save doesn't use a mod you enabled, KnoxWard offers to add it when you press **Play**. It never takes mods out of a save.
+
 A mod always loads after the ones it needs. Your order also applies to saves the profile already has, without changing which mods they use. Saves shared with the normal game keep their own order.
 
 ## In the game

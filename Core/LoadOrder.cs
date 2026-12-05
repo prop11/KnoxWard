@@ -154,6 +154,34 @@ public static partial class LoadOrder
         }
     }
 
+    /// <summary>The save the game's Continue button opens, and which of these mods it doesn't use.</summary>
+    public static (string Name, string File, string[] Missing)? LastSave(string cache, IEnumerable<Mod> mods)
+    {
+        var latest = Path.Combine(cache, "latestSave.ini");
+        if (!File.Exists(latest) || File.ReadAllLines(latest) is not [var name, var mode, ..])
+            return null;
+        var file = Path.Combine(cache, "Saves", mode.Trim(), name.Trim(), "mods.txt");
+        if (!File.Exists(file))
+            return null;
+        var used = ModLine().Matches(File.ReadAllText(file)).Select(match => match.Groups[2].Value.TrimStart('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (name.Trim(), file, [.. mods.Where(mod => mod.Package && !used.Contains(mod.ModId)).Select(mod => mod.ModId)]);
+    }
+
+    /// <summary>Turns mods on in a save. None are ever taken out, since that can delete what they added to the world.</summary>
+    public static void AddToSave(Profile profile, string cache, string file, IEnumerable<string> ids, IEnumerable<string> order)
+    {
+        var text = File.ReadAllText(file);
+        var block = ModsBlock().Match(text);
+        if (!block.Success)
+            throw new IOException($"The save's mod list could not be read.\n{file}");
+        var end = block.Index + block.Length;
+        Disk.WriteText(file, text[..end] + string.Concat(ids.Select(id => $"    mod = {id},\n")) + text[end..]);
+        ApplyToSaves(profile, cache, order);
+    }
+
+    // Everything in the mods list up to its closing bracket
+    [GeneratedRegex(@"(?m)^mods\s*\{[^}]*?(?=^\s*\})")]
+    private static partial Regex ModsBlock();
     [GeneratedRegex(@"(?m)^(\s*mod\s*=\s*)([^,\r\n]*[^,\s])")]
     private static partial Regex ModLine();
 }
