@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>KnoxWard</AssemblyName>
     <!-- Goes up with each public release. Players are told about releases newer than this -->
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <RootNamespace>PzMods.Desktop</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- Windows starts KnoxWard.dll with Microsoft's signed dotnet.exe. Linux gets one program with everything in it -->
