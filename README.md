@@ -6,6 +6,7 @@ Windows desktop mod manager for Project Zomboid Build 42. To package it from thi
 
 1. Open **Library** to see items KnoxWard found across Steam libraries and local mod folders. New mods are scanned when KnoxWard opens and when you press **Scan for new mods**. Enabled mods are checked for changes before launch.
 2. Open **Import mods** to add items to the active profile. Search before using **Select all** to select only the visible results. **Import JAR** accepts standalone Java agents and libraries.
+   In **Library**, **Enable all** and **Disable all** apply to the mods in the list, so pick **Java** or **Lua** or search first to narrow them down. **Enable all** leaves out second copies of a mod and mods with a missing dependency.
 3. Use **Resolve dependencies** to add available dependencies. If ZombieBuddy is missing, the button offers its exact Steam Workshop item. Subscribe in Steam, then press **Scan for new mods** when the download finishes. For other missing dependencies, it opens a Workshop search for the mod ID.
 4. Press **Play**. Steam has to be running. The first time a Java mod would load, KnoxWard shows what it can do and where, and you choose **Allow** or **Don't load**. The game starts without the mods you turn down and without anything that needs them. An updated Java mod asks again.
 5. **Use previous allowed version** pins an older copy to the profile.
@@ -25,6 +26,8 @@ A mod can merge code into the game's own classes. What that code does counts as 
 Each launch brings in the settings of the normal game: graphics, display, sound, key bindings, controllers, mod options, sandbox presets and PZO's settings. A setting changed inside a profile stays until the same settings file changes in the normal game. Nothing is copied back, and saves, saved servers and other mods' files are not copied.
 
 ## Project Zomboid Optimiser
+
+**Install PZO** appears in the sidebar when PZO is missing. It runs the setup from the latest PZO release, which also sets PZO up for the normal game, and opens the Workshop page if you are not subscribed.
 
 Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java engine (`PZOptimEngine.jar` in the game folder) when PZO is installed. Review the engine once per version, like any other Java mod. The profile then starts through PZO and uses the memory and garbage collector settings from the game's `ProjectZomboid64.json`. PZO's own updater stays off here: update PZO in the normal game, then approve the new version.
 

@@ -12,7 +12,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
 {
     private const string ReleaseEndpoint = "https://api.github.com/repos/Cisco-Talos/clamav/releases/latest";
     private const string ReleaseOrigin = "https://github.com/Cisco-Talos/clamav/releases/download/";
-    private static readonly HttpClient Http = CreateClient();
+    internal static readonly HttpClient Http = CreateClient();
     private readonly SemaphoreSlim setupLock = new(1, 1);
     private readonly string bundled = bundleFolder ?? Path.Combine(AppContext.BaseDirectory, "third-party", "ClamAV");
     private readonly string database = databasePath ?? Path.Combine(root, "database");
@@ -278,7 +278,7 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
             ?? throw new InvalidOperationException("ClamAV was not found. Install clamscan through your platform package manager.");
     }
 
-    private static async Task<CommandReport> Run(string executable, IEnumerable<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
+    internal static async Task<CommandReport> Run(string executable, IEnumerable<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var process = new Process { StartInfo = new(executable) { UseShellExecute = false, CreateNoWindow = true,
@@ -321,5 +321,5 @@ public sealed class ClamAv(string root, string? bundleFolder = null, string? sca
 
     private sealed record ClamRelease(string Version, string Archive, string Sha256, long Bytes);
     private sealed record InstalledRelease(string Version, string Scanner);
-    private sealed record CommandReport(int ExitCode, string Output);
+    internal sealed record CommandReport(int ExitCode, string Output);
 }

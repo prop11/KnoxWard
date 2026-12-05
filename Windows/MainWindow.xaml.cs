@@ -144,6 +144,7 @@ public partial class MainWindow : Window
 
     private void FilterAll(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.All);
     private void FilterJava(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Java);
+    private void FilterLua(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Lua);
     private void FilterReview(object sender, RoutedEventArgs e) => ApplyFilter(LibraryFilter.Review);
 
     private void ApplyFilter(LibraryFilter next)
@@ -186,6 +187,7 @@ public partial class MainWindow : Window
             .Where(entry => importing || filter switch
             {
                 LibraryFilter.Java => entry.Mod.Kind != ModKind.Game,
+                LibraryFilter.Lua => entry.Mod.Kind == ModKind.Game,
                 LibraryFilter.Review => NeedsReview(entry),
                 _ => true
             })
@@ -207,10 +209,13 @@ public partial class MainWindow : Window
         LibraryFilters.Visibility = importing ? Visibility.Collapsed : Visibility.Visible;
         BulkButton.IsEnabled = selected.Count != 0;
         RenderPause();
+        OptimiserButton.Visibility = fixture || (library.State.Game is { } game && (!Discovery.HasOptimiserEngine(game) || library.Optimiser is null))
+            ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Tag = importing ? null : "Active";
         ImportView.Tag = importing ? "Active" : null;
         AllMods.Tag = filter == LibraryFilter.All ? "Active" : null;
         JavaMods.Tag = filter == LibraryFilter.Java ? "Active" : null;
+        LuaMods.Tag = filter == LibraryFilter.Lua ? "Active" : null;
         ReviewMods.Tag = filter == LibraryFilter.Review ? "Active" : null;
         var needsReview = library.State.Entries.Values.Count(NeedsReview);
         ReviewMods.Content = needsReview == 0 ? "Needs review" : $"Needs review ({needsReview})";
@@ -325,6 +330,26 @@ public partial class MainWindow : Window
         Status.Text = $"Added {count} mods to {Profile.Name}.";
     }
 
+    private void EnableShown(object sender, RoutedEventArgs e)
+    {
+        if (working)
+            return;
+        var (added, leftOut) = library.EnableAll(Profile, Mods.Items.OfType<ModRow>().Select(row => row.Entry));
+        Refresh();
+        Status.Text = $"Enabled {added} {(added == 1 ? "mod" : "mods")} in {Profile.Name}."
+            + (leftOut == 0 ? "" : $" {leftOut} left out: a second copy of another mod, or something they need is missing.");
+    }
+
+    private void DisableShown(object sender, RoutedEventArgs e)
+    {
+        if (working)
+            return;
+        var count = Mods.Items.OfType<ModRow>().Count(row => Profile.Enabled.Remove(row.Entry.Mod.Key));
+        library.Save();
+        Refresh();
+        Status.Text = $"Disabled {count} {(count == 1 ? "mod" : "mods")} in {Profile.Name}.";
+    }
+
     private void ToggleMod(object sender, RoutedEventArgs e)
     {
         if (working || Current is not { } entry)
@@ -353,6 +378,35 @@ public partial class MainWindow : Window
             foreach (var entry in entries)
                 await library.Refresh(library.State.Entries[entry.Key], progress, token);
             return $"Imported {entries.Length} Java archives. Review each version before enabling it.";
+        }, canScan: true);
+    }
+
+    private async void InstallOptimiser(object sender, RoutedEventArgs e)
+    {
+        if (working || fixture || library.State.Game is not { } game)
+            return;
+        var profile = Profile;
+        if (!Discovery.HasOptimiserEngine(game) && !EditDialog.Confirm(this, "Install PZO?",
+                "Project Zomboid Optimiser makes the game run faster. This downloads the latest version and sets it up for the normal game too.\n\n"
+                + "Your current launch settings are backed up first. Close Project Zomboid before you continue.", "Install PZO"))
+            return;
+        await Work(async (progress, token) =>
+        {
+            if (!Discovery.HasOptimiserEngine(game))
+                await OptimiserSetup.Install(game, progress, token);
+            library.Import(Discovery.Find(game));
+            if (library.Optimiser is not { } mod)
+            {
+                Workshop(Discovery.OptimiserItem);
+                return "One step left: subscribe to PZO in Steam. When the download finishes, press Scan for new mods and enable it.";
+            }
+            library.EnableAll(profile, [mod]);
+            if (!library.State.ScansPaused && library.OptimiserEngine is { } engine && library.NeedsScan(engine))
+            {
+                await library.PrepareScanner(progress, token);
+                await library.Refresh(engine, progress, token);
+            }
+            return $"PZO is installed and enabled in {profile.Name}.";
         }, canScan: true);
     }
 
@@ -710,6 +764,13 @@ public partial class MainWindow : Window
             ApplyFilter(LibraryFilter.Java);
             if (Mods.Items.Count != 4)
                 throw new InvalidOperationException("The Java filter included a non-Java mod.");
+            ApplyFilter(LibraryFilter.Lua);
+            if (Mods.Items.Count != 1 || (Mods.Items[0] as ModRow)?.Entry.Mod.Key != "fixture-map")
+                throw new InvalidOperationException("The Lua filter included a Java mod.");
+            EnableShown(this, new RoutedEventArgs());
+            if (!Profile.Enabled.ContainsKey("fixture-map") || Profile.Enabled.Count != 1)
+                throw new InvalidOperationException("Enable all did not follow the filter.");
+            DisableShown(this, new RoutedEventArgs());
             ApplyFilter(LibraryFilter.All);
             if (Environment.GetEnvironmentVariable("KNOXWARD_UI_LIBRARY_CAPTURE") is { Length: > 0 } libraryCapture)
                 Capture(libraryCapture);
@@ -747,7 +808,7 @@ public partial class MainWindow : Window
         encoder.Save(stream);
     }
 
-    private enum LibraryFilter { All, Java, Review }
+    private enum LibraryFilter { All, Java, Lua, Review }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int bytes);

@@ -259,13 +259,45 @@ public sealed class Library(string root, IAntivirus scanner)
         finally { Save(); }
     }
 
-    public IReadOnlyList<LibraryEntry> Resolve(Profile profile)
+    /// <summary>
+    /// The PZO mod from the Workshop, or a local copy of it. The engine in the game folder is found separately.
+    /// </summary>
+    public LibraryEntry? Optimiser => State.Entries.Values.Where(entry => !entry.Missing
+        && entry.Mod.ModId.Equals(Discovery.OptimiserId, StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(entry => entry.Mod.WorkshopId is not null).FirstOrDefault();
+
+    public LibraryEntry? OptimiserEngine => State.Game is null ? null : State.Entries.GetValueOrDefault(Discovery.OptimiserKey(State.Game));
+
+    /// <summary>
+    /// Enables these mods, except second copies of a mod and mods that can't find what they need: either would stop the profile from launching.
+    /// </summary>
+    public (int Added, int LeftOut) EnableAll(Profile profile, IEnumerable<LibraryEntry> entries)
+    {
+        var ids = profile.Enabled.Keys.Select(key => State.Entries.GetValueOrDefault(key)?.Mod).OfType<Mod>()
+            .Where(mod => mod.Package).Select(mod => mod.ModId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var wanted = entries.Where(entry => !profile.Enabled.ContainsKey(entry.Mod.Key)).ToArray();
+        var added = wanted.Where(entry => !entry.Missing).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
+            .Where(entry => !entry.Mod.Package || ids.Add(entry.Mod.ModId)).Select(entry => entry.Mod.Key).ToArray();
+        foreach (var key in added)
+            profile.Enabled[key] = null;
+        var broken = added.Where(key =>
+        {
+            try { Resolve(profile, [key]); return false; }
+            catch (Exception error) when (error is MissingDependencyException or InvalidDataException) { return true; }
+        }).ToArray();
+        foreach (var key in broken)
+            profile.Enabled.Remove(key);
+        Save();
+        return (added.Length - broken.Length, wanted.Length - added.Length + broken.Length);
+    }
+
+    public IReadOnlyList<LibraryEntry> Resolve(Profile profile, IEnumerable<string>? only = null)
     {
         var ordered = new List<LibraryEntry>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var byId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in profile.Enabled.Keys)
+        foreach (var key in only ?? profile.Enabled.Keys)
             Add(State.Entries.GetValueOrDefault(key) ?? throw new InvalidDataException($"A profile entry is missing: {key}"));
         return ordered;
 

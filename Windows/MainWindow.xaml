@@ -29,6 +29,10 @@
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
           <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="7,0,7,9"/>
+          <Button x:Name="OptimiserButton" Click="InstallOptimiser" Style="{StaticResource Navigation}" AutomationProperties.Name="Install PZO"
+                  ToolTip="Project Zomboid Optimiser">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Style="{StaticResource IconText}" Foreground="{StaticResource Accent}"/><TextBlock Text="Install PZO"/></StackPanel>
+          </Button>
           <Button Click="SetupBuddy" Style="{StaticResource Navigation}" AutomationProperties.Name="Set up ZombieBuddy" ToolTip="Set up ZombieBuddy">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7B8;" Width="26" Style="{StaticResource IconText}"/><TextBlock Text="ZombieBuddy"/></StackPanel>
           </Button>
@@ -108,7 +112,10 @@
         <StackPanel x:Name="LibraryFilters" Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="AllMods" Style="{StaticResource TextButton}" Content="All mods" Click="FilterAll" Margin="0,0,3,0"/>
           <Button x:Name="JavaMods" Style="{StaticResource TextButton}" Content="Java" Click="FilterJava" Margin="0,0,3,0"/>
+          <Button x:Name="LuaMods" Style="{StaticResource TextButton}" Content="Lua" Click="FilterLua" Margin="0,0,3,0"/>
           <Button x:Name="ReviewMods" Style="{StaticResource TextButton}" Click="FilterReview" Content="Needs review"/>
+          <Button Content="Enable all" Click="EnableShown" ToolTip="Enable every mod in this list" Margin="9,0,6,0"/>
+          <Button Content="Disable all" Click="DisableShown" ToolTip="Disable every mod in this list"/>
         </StackPanel>
         <StackPanel x:Name="ImportActions" Grid.Column="1" Orientation="Horizontal">
           <Button Content="Select all" Click="SelectAll" Margin="0,0,6,0"/>

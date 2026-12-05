@@ -22,6 +22,7 @@ public static class Discovery
     public const string AppId = "108600";
     public const string BuddyItem = "3619862853";
     public const string BuddyId = "ZombieBuddy";
+    public const string OptimiserItem = "3787481250";
     public const string OptimiserId = "MPOptimizer";
     private const string OptimiserJar = "PZOptimEngine.jar";
     public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
@@ -44,10 +45,9 @@ public static class Discovery
         if (game is not null)
         {
             Collect(Path.Combine(game, "mods"));
-            var engine = Path.Combine(game, OptimiserJar);
-            if (File.Exists(engine))
+            if (HasOptimiserEngine(game))
             {
-                try { mods.TryAdd(OptimiserKey(game), ReadJar(engine) with { Name = "Project Zomboid Optimiser engine" }); }
+                try { mods.TryAdd(OptimiserKey(game), ReadJar(Path.Combine(game, OptimiserJar)) with { Name = "Project Zomboid Optimiser engine" }); }
                 catch (InvalidDataException) { }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -117,6 +117,7 @@ public static class Discovery
 
     // PZO's installer puts its engine next to the game, outside the Workshop mod
     internal static string OptimiserKey(string game) => $"jar:{Path.GetFullPath(Path.Combine(game, OptimiserJar))}";
+    public static bool HasOptimiserEngine(string game) => File.Exists(Path.Combine(game, OptimiserJar));
     internal static bool IsOptimiserEngine(Mod mod) => mod.Kind == ModKind.Agent
         && Path.GetFileName(mod.Source).Equals(OptimiserJar, StringComparison.OrdinalIgnoreCase);
 

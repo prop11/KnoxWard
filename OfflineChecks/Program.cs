@@ -226,6 +226,18 @@ try
         && !tuned.Any(argument => argument.Contains("OnError") || argument.Contains("ErrorFile") || argument.StartsWith("-agentlib")),
         "The game's JVM settings were not carried over safely.");
 
+    CreateMod(Path.Combine(home, "mods", "MPOptimiserCopy"), "MPOptimizer", "");
+    CreateMod(Path.Combine(home, "mods", "Orphan"), "Orphan", "require=NotInstalled\n");
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    var everything = new Profile();
+    var (added, leftOut) = library.EnableAll(everything, library.State.Entries.Values);
+    Require(leftOut == 2 && added == library.State.Entries.Count - 2 && everything.Enabled.ContainsKey("steam:3787481250:MPOptimizer")
+        && library.Resolve(everything).Count == added, "Enable all left the profile unable to launch.");
+    Require(library.EnableAll(everything, library.State.Entries.Values).Added == 0, "Enable all added a mod twice.");
+    foreach (var copy in new[] { "MPOptimiserCopy", "Orphan" })
+        Directory.Delete(Path.Combine(home, "mods", copy), true);
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+
     antivirus.Block = true;
     WriteJar(modJar, "bad update", "");
     await ExpectAsync<InvalidDataException>(() => library.Refresh(example, _ => { }));
