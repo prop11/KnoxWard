@@ -19,6 +19,14 @@ public partial class MainWindow : Window
         private set => SetValue(TypeColumnWidthProperty, value);
     }
 
+    public static readonly StyledProperty<bool> SeveralProfilesProperty = AvaloniaProperty.Register<MainWindow, bool>(nameof(SeveralProfiles));
+
+    public bool SeveralProfiles
+    {
+        get => GetValue(SeveralProfilesProperty);
+        private set => SetValue(SeveralProfilesProperty, value);
+    }
+
     private readonly Library library;
     private readonly bool fixture;
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
@@ -142,8 +150,9 @@ public partial class MainWindow : Window
     private string SearchText => Search.Text?.Trim() ?? "";
     internal IBrush Paint(string name) => (IBrush)this.FindResource(name)!;
 
-    private void RefreshProfiles(string? select)
+    internal void RefreshProfiles(string? select)
     {
+        SeveralProfiles = library.State.Profiles.Count > 1;
         Profiles.ItemsSource = library.State.Profiles.ToArray();
         Profiles.SelectedItem = library.State.Profiles.FirstOrDefault(profile => profile.Id == select) ?? library.State.Profiles[0];
         Refresh();
@@ -732,6 +741,28 @@ public partial class MainWindow : Window
         library.Save();
         RefreshProfiles(added.Id);
         await AskAboutSaves(added);
+    }
+
+    private async void DeleteProfile(object sender, RoutedEventArgs e)
+    {
+        if (working || (sender as Control)?.DataContext is not Profile profile)
+            return;
+        if (Open)
+        {
+            Status.Text = "Close the game before deleting a profile.";
+            return;
+        }
+        var saves = ProfileSaves.CountOwn(library, profile);
+        if (!await EditDialog.Confirm(this, $"Delete {profile.Name}?", $"Its mod list is removed. Its settings{(saves == 0 ? "" : saves == 1 ? " and 1 save" : $" and {saves} saves")} move to the {Trash.Name}. "
+                + "Your mods and the normal game's saves stay.", "Delete profile", confirmByDefault: false))
+            return;
+        await Work(async (_, _) =>
+        {
+            await Task.Yield();
+            library.Delete(profile);
+            await Dispatcher.UIThread.InvokeAsync(() => RefreshProfiles(null));
+            return $"Deleted {profile.Name}.";
+        });
     }
 
     private void OpenProfile(object sender, RoutedEventArgs e)

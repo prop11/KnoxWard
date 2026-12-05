@@ -173,6 +173,24 @@ public sealed class Library(string root, IAntivirus scanner)
         Save();
     }
 
+    /// <summary>Moves the profile's folder, saves included, to the Recycle Bin. The normal game's saves stay where they are.</summary>
+    public void Delete(Profile profile, string? home = null)
+    {
+        if (State.Profiles.Count < 2)
+            throw new InvalidOperationException("KnoxWard needs at least one profile.");
+        if (Directory.Exists(ProfileFolder(profile)))
+        {
+            // Takes out the links to shared saves, so nothing can follow them
+            profile.ShareSaves = false;
+            ProfileSaves.Apply(this, profile, home);
+            Trash.Move(ProfileFolder(profile));
+        }
+        State.Profiles.Remove(profile);
+        if (State.SteamProfile == profile.Id)
+            State.SteamProfile = null;
+        Save();
+    }
+
     public void Decide(LibraryEntry entry, Revision revision, bool approve)
     {
         entry.Revisions[revision.Digest] = revision with { Decision = approve ? VersionDecision.Approved : VersionDecision.Denied };

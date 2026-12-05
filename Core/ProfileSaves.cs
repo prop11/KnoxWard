@@ -24,6 +24,15 @@ public static class ProfileSaves
             .OrderByDescending(save => save.Played).ToArray();
     }
 
+    /// <summary>How many single-player saves only this profile has.</summary>
+    public static int CountOwn(Library library, Profile profile)
+    {
+        var root = library.ProfileFolder(profile);
+        return new[] { Path.Combine(root, "game", "Saves"), Path.Combine(root, "own-saves", "Saves") }.Select(path => new DirectoryInfo(path))
+            .Where(folder => folder.Exists && folder.LinkTarget is null).SelectMany(folder => folder.EnumerateDirectories())
+            .Where(mode => mode.Name != "Multiplayer").Sum(mode => mode.EnumerateDirectories().Count());
+    }
+
     /// <summary>Makes the profile's folder match its setting. The game must not be running from it.</summary>
     public static void Apply(Library library, Profile profile, string? home = null)
     {

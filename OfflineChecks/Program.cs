@@ -327,6 +327,20 @@ try
     GameLaunch.Prepare(library, sorting, (await library.Verify(sorting, _ => { })).Versions, home);
     Require(File.ReadAllText(ownSave).Contains("mod = Toolkit,\n    mod = NotInKnoxWard,\n    mod = Town,\n}", StringComparison.Ordinal), "The order did not reach an existing save, or changed its mods.");
 
+    // Uses the real Recycle Bin, so not on someone's own PC
+    if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CI") is not null)
+    {
+        var doomed = new Profile { Name = "Doomed", ShareSaves = true };
+        Expect<InvalidOperationException>(() => library.Delete(profile, home));
+        library.State.Profiles.Add(doomed);
+        library.State.SteamProfile = doomed.Id;
+        ProfileSaves.Apply(library, doomed, home);
+        Require(Directory.Exists(Path.Combine(library.ProfileFolder(doomed), "game", "Saves", "Sandbox", "World")), "Shared saves are missing.");
+        library.Delete(doomed, home);
+        Require(!Directory.Exists(library.ProfileFolder(doomed)) && library.State.Profiles.Count == 1 && library.State.SteamProfile is null
+            && File.Exists(Path.Combine(normal, "map.bin")), "Deleting a profile left it behind, or took the normal game's saves.");
+    }
+
     antivirus.Block = true;
     WriteJar(modJar, "bad update", "");
     await ExpectAsync<InvalidDataException>(() => library.Refresh(example, _ => { }));

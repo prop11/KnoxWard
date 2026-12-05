@@ -53,6 +53,7 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 3. Use **Resolve dependencies** to add available dependencies. If ZombieBuddy is missing, the button offers its exact Steam Workshop item. Subscribe in Steam, then press **Scan for new mods** when the download finishes. For other missing dependencies, it opens a Workshop search for the mod ID.
 4. Press **Play**. Steam has to be running. The first time a Java mod would load, KnoxWard shows what it can do and where, and you choose **Allow** or **Don't load**. The game starts without the mods you turn down and without anything that needs them. An updated Java mod asks again.
 5. **Use previous allowed version** pins an older copy to the profile.
+6. To delete a profile, select it and press the bin icon next to its name. Its saves and settings go to the Recycle Bin, or Trash on Linux.
 
 KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. **Settings** can change it later, and a profile's own saves come back when you stop sharing.
 

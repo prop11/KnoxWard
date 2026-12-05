@@ -37,6 +37,24 @@ try
     Save(window.OwnedWindows.Single(), "update", show: false);
     Answer("Later");
     Save(window, "update-offered", show: false);
+    Require(!window.GetVisualDescendants().OfType<Button>().Any(item => item.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(item) == "Delete profile"),
+        "The only profile could be deleted.");
+    library.State.Profiles.Add(new Profile { Name = "Vehicles only, summer", ShareSaves = false });
+    library.State.SelectedProfile = library.State.Profiles[1].Id;
+    window.RefreshProfiles(library.State.Profiles[1].Id);
+    Save(window, "profiles", show: false);
+    Click("Delete profile");
+    Save(window.OwnedWindows.Single(), "delete", show: false);
+    Answer("Cancel");
+    Require(library.State.Profiles.Count == 2, "Cancelling deleted the profile.");
+    Click("Delete profile");
+    Answer("Delete profile");
+    for (var i = 0; i < 100 && (library.State.Profiles.Count != 1 || !window.Play.IsEnabled); i++)
+    {
+        Thread.Sleep(20);
+        Dispatcher.UIThread.RunJobs();
+    }
+    Require(library.State.Profiles.Single() == profile && window.ProfileName.Text == "Default", "The profile was not deleted.");
     var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("ping", "-n 60 127.0.0.1") : new ProcessStartInfo("sleep", "60");
     (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardOutput) = (false, true, true);
     using (var game = Process.Start(start)!)
