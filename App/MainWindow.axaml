@@ -39,6 +39,9 @@
                   ToolTip.Tip="Project Zomboid Optimiser">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Classes="IconText" Foreground="{StaticResource Accent}"/><TextBlock Text="Install PZO"/></StackPanel>
           </Button>
+          <Button x:Name="ModUpdates" Click="UpdateMods" Classes="Navigation" AutomationProperties.Name="Mod updates" ToolTip.Tip="Check your Workshop mods for updates">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE895;" Width="26" Classes="IconText"/><TextBlock x:Name="ModUpdatesLabel" Text="Mod updates"/></StackPanel>
+          </Button>
           <Button Click="SetupBuddy" Classes="Navigation" AutomationProperties.Name="Set up ZombieBuddy" ToolTip.Tip="Set up ZombieBuddy">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7B8;" Width="26" Classes="IconText"/><TextBlock Text="ZombieBuddy"/></StackPanel>
           </Button>
@@ -137,6 +140,7 @@
           <Button Content="Autosort" Click="Autosort" Classes="Primary"/>
         </StackPanel>
         <StackPanel x:Name="ImportActions" Grid.Column="1" Orientation="Horizontal">
+          <Button Content="Match normal game" Click="MatchNormalGame" ToolTip.Tip="Use the mods and load order you have in the normal game" Margin="0,0,6,0"/>
           <Button Content="Select all" Click="SelectAll" Margin="0,0,6,0"/>
           <Button Content="Clear" Click="ClearSelection" Classes="TextButton" Margin="0,0,7,0"/>
           <Button x:Name="BulkButton" Content="Add to profile" Classes="Primary" Click="AddSelected"/>

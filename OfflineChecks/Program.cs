@@ -111,6 +111,34 @@ try
     Require(Newer("v0.10.0")?.Version == "0.10.0" && Newer("v0.9.0") is null && Newer("v0.8.5") is null && Newer("nightly") is null
         && Newer("v2.0.0", "https://example.com/") is null && Updates.Read("{}", new Version(1, 0)) is null, "Updates are not recognised correctly.");
 
+    var asset = $$"""{"tag_name":"v1.2.0","html_url":"https://github.com/prop11/KnoxWard/releases/tag/v1.2.0","assets":[{"name":"{{Updates.Package}}","size":5,"digest":"sha256:{{new string('a', 64)}}","browser_download_url":"https://github.com/prop11/KnoxWard/releases/download/v1.2.0/x"}]}""";
+    Require(Updates.Read(asset, new Version(1, 0)) is { Installable: true } && Updates.Read(asset.Replace("KnoxWard/releases/download", "Other/releases/download", StringComparison.Ordinal), new Version(1, 0)) is { Installable: false },
+        "An update from anywhere but KnoxWard's releases could be installed.");
+
+    var copyOld = Path.Combine(root, "installed");
+    var copyNew = Path.Combine(root, "newer");
+    foreach (var (folder, text) in new[] { (copyOld, "old"), (copyNew, "new") })
+    {
+        Directory.CreateDirectory(Path.Combine(folder, "libs", "guard"));
+        File.WriteAllText(Path.Combine(folder, "README.md"), text);
+        File.WriteAllText(Path.Combine(folder, "libs", "guard", "a.jar"), text);
+    }
+    File.WriteAllText(Path.Combine(copyOld, "libs", "gone.dll"), "old");
+    File.WriteAllText(Path.Combine(copyOld, "my notes.txt"), "player's file");
+    // README.md can't be read, so the update fails after libs was already replaced
+    using (File.Open(Path.Combine(copyNew, "README.md"), FileMode.Open, FileAccess.Read, FileShare.None))
+        if (OperatingSystem.IsWindows())
+            Expect<IOException>(() => SelfUpdate.Replace(copyNew, copyOld));
+    Require(File.ReadAllText(Path.Combine(copyOld, "README.md")) == "old" && File.ReadAllText(Path.Combine(copyOld, "libs", "guard", "a.jar")) == "old"
+        && File.Exists(Path.Combine(copyOld, "libs", "gone.dll")), "A failed update did not put the old version back.");
+    SelfUpdate.Replace(copyNew, copyOld);
+    Require(File.ReadAllText(Path.Combine(copyOld, "README.md")) == "new" && File.ReadAllText(Path.Combine(copyOld, "libs", "guard", "a.jar")) == "new"
+        && File.Exists(Path.Combine(copyOld, "my notes.txt")) && Directory.GetFileSystemEntries(copyOld, "*", SearchOption.AllDirectories).Length == 5, "An update left old files behind, or took the player's.");
+
+    var steamList = "\"WorkshopItemsInstalled\"{ \"11\" { \"size\" \"1\" \"timeupdated\" \"100\" \"manifest\" \"7\" } \"12\" { \"size\" \"1\" \"timeupdated\" \"100\" \"manifest\" \"8\" } \"13\" { \"size\" \"1\" \"timeupdated\" \"100\" \"manifest\" \"9\" } } \"WorkshopItemDetails\" { \"14\" { \"size\" \"1\" \"timeupdated\" \"1\" \"manifest\" \"1\" } }";
+    var steamSays = """{"response":{"publishedfiledetails":[{"publishedfileid":"11","time_updated":200,"hcontent_file":"70"},{"publishedfileid":"12","time_updated":200,"hcontent_file":"8"},{"publishedfileid":"13","result":9}]}}""";
+    Require(WorkshopUpdates.Outdated(steamSays, WorkshopUpdates.Installed(steamList)).SequenceEqual(["11"]) && WorkshopUpdates.Installed(steamList).Count == 3, "Mod updates are not recognised correctly.");
+
     var antivirus = new FixtureAntivirus();
     var library = new Library(Path.Combine(root, "manager"), antivirus);
     var home = Path.Combine(root, "Zomboid");
@@ -310,6 +338,13 @@ try
     Directory.CreateDirectory(Path.Combine(home, "mods", "sortTown", "42", "media", "maps", "Town"));
     Directory.CreateDirectory(Path.Combine(home, "mods", "sortWords", "42", "media", "lua", "shared", "Translate", "FR"));
     library.Import(Discovery.Find(home: home, libraries: [steam]));
+    Directory.CreateDirectory(Path.Combine(home, "mods"));
+    File.WriteAllText(Path.Combine(home, "mods", "default.txt"), "VERSION = 1,\n\nmods\n{\n    mod = \\Town,\n    mod = Addon,\n    mod = NotInstalled,\n    mod = Early,\n}\n\nmaps\n{\n    map = Town,\n}\n");
+    var matched = new Profile();
+    matched.Enabled["steam:3787481250:MPOptimizer"] = null;
+    Require(LoadOrder.UseNormalGame(library, matched, home) == (3, 1) && LoadOrder.Current(library, matched).Select(entry => entry.Mod.ModId).SequenceEqual(["Town", "Addon", "Early"]),
+        "The normal game's mods and order were not taken over.");
+    File.Delete(Path.Combine(home, "mods", "default.txt"));
     var sorting = new Profile { ShareSaves = false };
     library.EnableAll(sorting, library.State.Entries.Values.Where(entry => entry.Mod.Source.Contains("sort", StringComparison.Ordinal)));
     string Order() => string.Join(' ', LoadOrder.Current(library, sorting).Select(entry => entry.Mod.ModId));

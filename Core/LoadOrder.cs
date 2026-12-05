@@ -112,6 +112,27 @@ public static partial class LoadOrder
         }
     }
 
+    /// <summary>The mods that are on in the normal game, by ID and in its load order.</summary>
+    public static IReadOnlyList<string> NormalGame(string? home = null)
+    {
+        var file = Path.Combine(home ?? Discovery.UserZomboid, "mods", "default.txt");
+        return File.Exists(file) ? ModLine().Matches(File.ReadAllText(file)).Select(match => match.Groups[2].Value.TrimStart('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+    }
+
+    /// <summary>Gives the profile the normal game's mods and load order. Returns how many it has now, and how many could not come along.</summary>
+    public static (int Added, int LeftOut) UseNormalGame(Library library, Profile profile, string? home = null)
+    {
+        var ids = NormalGame(home);
+        var available = library.State.Entries.Values.Where(entry => !entry.Missing && entry.Mod.Package).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
+            .DistinctBy(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase).ToDictionary(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase);
+        var entries = ids.Select(id => available.GetValueOrDefault(id)).OfType<LibraryEntry>().ToArray();
+        profile.Enabled.Clear();
+        library.EnableAll(profile, entries);
+        profile.Order = [.. Settle(entries.Select(entry => entry.Mod).Where(mod => profile.Enabled.ContainsKey(mod.Key)).ToArray()).Select(mod => mod.Key)];
+        library.Save();
+        return (profile.Enabled.Count, ids.Count - profile.Enabled.Count);
+    }
+
     /// <summary>
     /// A save keeps its own mod list and the game loads that one, so the order has to reach it. Which mods it uses stays
     /// as it is. Saves shared with the normal game are left alone.

@@ -212,7 +212,7 @@ public static class Discovery
         return result;
     }
 
-    private static string[] SteamLibraries() => (OperatingSystem.IsWindows() ? [WindowsSteam()] : LinuxSteam()).SelectMany(root =>
+    internal static string[] SteamLibraries() => (OperatingSystem.IsWindows() ? [WindowsSteam()] : LinuxSteam()).SelectMany(root =>
     {
         var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
         var paths = File.Exists(vdf) ? Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"\\r\\n]+)\"")

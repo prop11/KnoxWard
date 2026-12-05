@@ -93,8 +93,15 @@ public partial class MainWindow : Window
             if (fixture)
                 return;
             _ = CheckForUpdate();
+            _ = CountModUpdates();
             await AskAboutSaves(Profile);
             await ScanLibrary();
+        };
+        // The new version takes over once this one is gone
+        Closed += (_, _) =>
+        {
+            if (ready is not null && SelfUpdate.Root is { } root)
+                SelfUpdate.Begin(ready, root, restart);
         };
         Closing += (_, args) =>
         {
@@ -377,6 +384,25 @@ public partial class MainWindow : Window
         Refresh();
     }
 
+    private async void MatchNormalGame(object sender, RoutedEventArgs e)
+    {
+        if (working)
+            return;
+        var count = LoadOrder.NormalGame().Count;
+        if (count == 0)
+        {
+            Status.Text = "The normal game has no mods turned on.";
+            return;
+        }
+        if (!await EditDialog.Confirm(this, "Match the normal game?", $"{Profile.Name} gets the {count} mods that are on in the normal game, in the same load order. This replaces the profile's current mod list.", "Match"))
+            return;
+        var (added, leftOut) = LoadOrder.UseNormalGame(library, Profile);
+        selected.Clear();
+        importing = ordering = false;
+        Refresh();
+        Status.Text = $"{Profile.Name} now has the normal game's {added} mods and load order." + (leftOut == 0 ? "" : $" {leftOut} could not be found, or need something that is missing.");
+    }
+
     private void ClearSelection(object sender, RoutedEventArgs e)
     {
         selected.Clear();
@@ -519,9 +545,17 @@ public partial class MainWindow : Window
             library.UpdateReports(token);
             progress("Detecting installed and subscribed mods");
             library.Import(Discovery.Find(library.State.Game));
+            var brought = "";
+            if (!library.State.Started)
+            {
+                library.State.Started = true;
+                if (library.State.Profiles is [{ Enabled.Count: 0 } first] && LoadOrder.UseNormalGame(library, first) is { Added: > 0 } result)
+                    brought = $"Enabled the {result.Added} mods you use in the normal game.  ";
+                library.Save();
+            }
             await Dispatcher.UIThread.InvokeAsync(() => Refresh());
             if (library.State.ScansPaused)
-                return $"{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
+                return $"{brought}{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
             var required = library.State.Profiles.SelectMany(profile => profile.Enabled.Keys).ToHashSet();
             foreach (var profile in library.State.Profiles)
             {
@@ -542,7 +576,7 @@ public partial class MainWindow : Window
             }
             var pending = library.State.Entries.Values.Count(entry => entry.Current?.Decision == VersionDecision.Pending && entry.Issue is null);
             var blocked = library.State.Entries.Values.Count(entry => entry.Issue is not null);
-            return $"{library.State.Entries.Count} mods detected  /  {pending} awaiting review  /  {blocked} scan issues";
+            return $"{brought}{library.State.Entries.Count} mods detected  /  {pending} awaiting review  /  {blocked} scan issues";
         }, canScan: true);
     }
 
@@ -775,12 +809,34 @@ public partial class MainWindow : Window
     private static readonly Version Own = typeof(MainWindow).Assembly.GetName().Version!;
     internal static string VersionText => Own.ToString(3);
     private NewVersion? update;
+    private string? ready;
+    private bool fetching, restart;
 
     // Being offline is no reason to bother anyone
     private async Task CheckForUpdate()
     {
         try { OfferUpdate(await Updates.Check(Own)); }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { }
+        if (library.State.AutoUpdate)
+            await FetchUpdate();
+    }
+
+    private async Task FetchUpdate()
+    {
+        if (fetching || ready is not null || update is not { Installable: true } found || SelfUpdate.Root is null)
+            return;
+        fetching = true;
+        try
+        {
+            ready = await Task.Run(() => SelfUpdate.Download(found, library.Root, percent => Dispatcher.UIThread.Post(() =>
+            {
+                if (fetching)
+                    UpdateLabel.Text = $"Updating  {percent}%";
+            })));
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException) { }
+        fetching = false;
+        UpdateLabel.Text = ready is null ? $"Update to {found.Version}" : "Restart to update";
     }
 
     internal void OfferUpdate(NewVersion? found)
@@ -792,10 +848,75 @@ public partial class MainWindow : Window
 
     private async void ShowUpdate(object sender, RoutedEventArgs e)
     {
-        if (update is { } found && await EditDialog.Confirm(this, $"KnoxWard {found.Version} is out", $"You have {VersionText}. "
+        if (update is not { } found || fetching)
+            return;
+        if (ready is null)
+        {
+            await FetchUpdate();
+            if (ready is not null)
+                return;
+        }
+        else if (Open)
+        {
+            Status.Text = "Close the game first. KnoxWard also updates by itself when you close it.";
+            return;
+        }
+        else
+        {
+            restart = true;
+            Close();
+            return;
+        }
+        if (await EditDialog.Confirm(this, $"KnoxWard {found.Version} is out", $"You have {VersionText}, and it can't update itself here. "
                 + "The download page shows what's new. Close KnoxWard, delete the files in its folder, then extract the new version there. Your profiles and saves are kept.", "Open download page", no: "Later")
             && !fixture)
             OpenUri(found.Page);
+    }
+
+    private async Task CountModUpdates()
+    {
+        try { ShowModUpdates((await Task.Run(() => WorkshopUpdates.Find())).Count); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or KeyNotFoundException) { }
+    }
+
+    internal void ShowModUpdates(int count)
+    {
+        ModUpdatesLabel.Text = count == 0 ? "Mod updates" : $"Mod updates ({count})";
+        if (count == 0)
+            ModUpdatesLabel.ClearValue(TextBlock.ForegroundProperty);
+        else
+            ModUpdatesLabel.Foreground = Paint("Accent");
+    }
+
+    private async void UpdateMods(object sender, RoutedEventArgs e)
+    {
+        if (working || fixture)
+            return;
+        if (Open)
+        {
+            Status.Text = "Close the game before updating mods.";
+            return;
+        }
+        await Work(async (progress, token) =>
+        {
+            progress("Checking your Workshop mods for updates");
+            IReadOnlyList<string> items;
+            try { items = await WorkshopUpdates.Find(token); }
+            catch (Exception error) when (error is HttpRequestException or System.Text.Json.JsonException or KeyNotFoundException) { return "Steam could not be reached to check for updates."; }
+            await Dispatcher.UIThread.InvokeAsync(() => ShowModUpdates(items.Count));
+            if (items.Count == 0)
+                return "Your Workshop mods are up to date.";
+            var names = items.Select(item => library.State.Entries.Values.FirstOrDefault(entry => entry.Mod.WorkshopId == item)?.Mod.Name ?? $"Workshop item {item}").ToArray();
+            var list = string.Join("\n", names.Take(12)) + (names.Length > 12 ? $"\nand {names.Length - 12} more" : "");
+            if (library.State.Game is not { } game || !await Dispatcher.UIThread.InvokeAsync(() => EditDialog.Confirm(this, items.Count == 1 ? "1 mod has an update" : $"{items.Count} mods have updates",
+                    list + "\n\nSteam downloads them and shows you as playing Project Zomboid meanwhile. Java mods ask for permission again after an update.", "Update")))
+                return "No mods were updated.";
+            var failed = await WorkshopUpdates.Update(game, items, progress, token);
+            library.Import(Discovery.Find(game));
+            await Dispatcher.UIThread.InvokeAsync(() => ShowModUpdates(failed.Count));
+            return failed.Count == 0 ? $"Updated {items.Count} {(items.Count == 1 ? "mod" : "mods")}." : $"Updated {items.Count - failed.Count} of {items.Count} mods. Steam could not update the rest.";
+        }, canScan: true, job: "update");
     }
 
     private async void ShowSettings(object sender, RoutedEventArgs e)
@@ -804,8 +925,13 @@ public partial class MainWindow : Window
             return;
         var settings = new SettingsWindow(this, library, Profile, () => Updates.Check(Own));
         await settings.ShowDialog(this);
-        if (settings.Update is not null)
+        if (settings.Update is not null && ready is null && !fetching)
+        {
             OfferUpdate(settings.Update);
+            _ = FetchUpdate();
+        }
+        if (settings.AppMenuChanged)
+            AppMenu.Apply(library.State.InAppMenu, library.Root);
         Refresh();
         if (settings.ChooseSaves)
             await ChooseSaves(Profile, ProfileSaves.Find());
@@ -921,7 +1047,12 @@ public partial class MainWindow : Window
         catch (MissingDependencyException error) { await OfferDependency(error); }
         catch (OperationCanceledException) when (cancellation?.IsCancellationRequested == true)
         {
-            Status.Text = job == "scan" ? "Scan stopped. Completed results are kept." : "Copy stopped. Saves already copied are kept.";
+            Status.Text = job switch
+            {
+                "scan" => "Scan stopped. Completed results are kept.",
+                "copy" => "Copy stopped. Saves already copied are kept.",
+                _ => "Update stopped."
+            };
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException
                                             or ScanPausedException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)

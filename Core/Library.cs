@@ -144,6 +144,10 @@ public sealed class LibraryState
     public string? SelectedProfile { get; set; }
     public bool ScansPaused { get; set; }
     public bool SkipLuaMods { get; set; } = true;
+    public bool AutoUpdate { get; set; } = true;
+    /// <summary>Whether the first profile was offered the normal game's mods.</summary>
+    public bool Started { get; set; }
+    public bool InAppMenu { get; set; } = true;
     public List<Profile> Profiles { get; init; } = [new()];
     public ConcurrentDictionary<string, LibraryEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }

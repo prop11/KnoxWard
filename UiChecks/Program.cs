@@ -31,6 +31,13 @@ try
         Click("Import mods");
         Run(window, profile, library, size);
     }
+    var entry = Path.Combine(data, OperatingSystem.IsWindows() ? "KnoxWard.lnk" : "knoxward.desktop");
+    AppMenu.Create(entry, Path.Combine(data, "My games"), data);
+    Require(new FileInfo(entry).Length > 100 && Directory.GetFiles(data, "KnoxWard.*").Any(file => new FileInfo(file).Length > 10_000), "KnoxWard could not be added to the app menu.");
+    if (pictures is not null)
+        File.Copy(entry, Path.Combine(pictures, Path.GetFileName(entry)), true);
+    window.ShowModUpdates(3);
+    Require(window.ModUpdatesLabel.Text == "Mod updates (3)", "The number of mod updates isn't shown.");
     Require(!window.UpdateButton.IsVisible, "An update was offered when there is none.");
     window.OfferUpdate(new("9.9.9", ""));
     Click("Update KnoxWard");

@@ -128,6 +128,7 @@ internal sealed class SettingsWindow : EditDialog
     public bool ChooseSaves { get; private set; }
     public bool Rescan { get; private set; }
     public NewVersion? Update { get; private set; }
+    public bool AppMenuChanged { get; private set; }
 
     internal SettingsWindow(Window owner, Library library, Profile profile, Func<Task<NewVersion?>> checkForUpdate)
         : base(owner, "Installation settings", "")
@@ -217,6 +218,21 @@ internal sealed class SettingsWindow : EditDialog
             steamStatus.Text = "Shortcut disabled. Remove the copied option in Steam to restore stock Play.";
         };
         Add(clear);
+        var menu = new CheckBox { Content = OperatingSystem.IsWindows() ? "Show KnoxWard in Windows search and the Start menu" : "Show KnoxWard in the app menu and search", IsChecked = library.State.InAppMenu };
+        menu.Click += (_, _) =>
+        {
+            library.State.InAppMenu = menu.IsChecked == true;
+            library.Save();
+            AppMenuChanged = true;
+        };
+        Add(menu);
+        var automatic = new CheckBox { Content = "Update KnoxWard automatically", IsChecked = library.State.AutoUpdate };
+        automatic.Click += (_, _) =>
+        {
+            library.State.AutoUpdate = automatic.IsChecked == true;
+            library.Save();
+        };
+        Add(automatic);
         var version = new TextBlock { Text = $"KnoxWard {MainWindow.VersionText}", VerticalAlignment = VerticalAlignment.Center };
         var check = new Button { Content = "Check for updates" };
         check.Click += async (_, _) =>

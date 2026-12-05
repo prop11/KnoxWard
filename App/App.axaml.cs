@@ -25,7 +25,7 @@ public partial class App : Application
             // dotnet.exe is a console program, so it brings a console window along
             FreeConsole();
             // Gives KnoxWard its own taskbar button and icon, not .NET's
-            _ = SetCurrentProcessExplicitAppUserModelID("KnoxWard.ModManager");
+            _ = SetCurrentProcessExplicitAppUserModelID(AppMenu.Id);
         }
         var steamRequest = desktop.Args?.Contains("--steam-launch", StringComparer.Ordinal) == true;
         var pipe = "KnoxWard." + Environment.UserName;
@@ -45,7 +45,8 @@ public partial class App : Application
         }
 
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "KnoxWard");
-        var window = new MainWindow(new Library(data, new ClamAv(Path.Combine(data, "clamav"))), fixture: false);
+        var library = new Library(data, new ClamAv(Path.Combine(data, "clamav")));
+        var window = new MainWindow(library, fixture: false);
         desktop.MainWindow = window;
         desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
         desktop.Exit += (_, _) =>
@@ -55,6 +56,8 @@ public partial class App : Application
         };
         window.Show();
         BringForward(window);
+        SelfUpdate.Clean(data);
+        AppMenu.Apply(library.State.InAppMenu, data);
         if (steamRequest)
             window.RequestSteamLaunch();
         await Listen(pipe, window, listener.Token);

@@ -11,7 +11,7 @@ Download it from [Releases](https://github.com/prop11/KnoxWard/releases) and ext
 - **Windows:** right-click `KnoxWard-Windows-x64.zip`, choose **Extract All**, then open `KnoxWard.cmd`. If Windows asks whether to run it, choose **Run**.
 - **Linux and Steam Deck:** extract `KnoxWard-Linux-x64.tar.gz`, then open `KnoxWard`. Use the game's Linux version, not Proton.
 
-There is nothing else to install.
+There is nothing else to install. From then on you can find KnoxWard in your desktop's search bar.
 
 ### 2. Choose your saves
 
@@ -22,7 +22,7 @@ KnoxWard asks about saves the first time it opens:
 
 ### 3. Choose your mods
 
-In **Library**, pick a mod and press **Enable in profile**, or press **Enable all**. If you want Project Zomboid Optimiser and don't have it, press **Install PZO** in the sidebar.
+The first profile starts with the mods and load order you use in the normal game. For any other profile, press **Match normal game** in **Import mods** to do the same. To change the list, pick a mod in **Library** and press **Enable in profile** or **Disable in profile**. If you want Project Zomboid Optimiser and don't have it, press **Install PZO** in the sidebar.
 
 ### 4. Add KnoxWard to Steam
 
@@ -40,8 +40,9 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 
 ### Updating, moving or removing KnoxWard
 
-- **Update:** KnoxWard shows **Update to** in the sidebar when there is a newer version. Download it, close KnoxWard, delete the files in its folder and extract the new version there. Your profiles and saves are kept elsewhere.
-- **Move:** repeat step 4, because Steam still has the old location.
+- **Update:** KnoxWard downloads new versions by itself and installs them when you close it. Press **Restart to update** in the sidebar to do it straight away, or turn it off in **Settings**.
+- **Move:** open KnoxWard once from its new folder and repeat step 4, because Steam still has the old location.
+- **Remove:** turn off **Show KnoxWard** in **Settings**, then delete its folder.
 - **Go back to the normal game:** clear the **Launch Options** box in Steam.
 
 ## Manage a profile
@@ -56,6 +57,10 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 6. To delete a profile, select it and press the bin icon next to its name. Its saves and settings go to the Recycle Bin, or Trash on Linux.
 
 KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. **Settings** can change it later, and a profile's own saves come back when you stop sharing.
+
+### Mod updates
+
+**Mod updates** in the sidebar shows how many Workshop mods have a newer version, and has Steam download them. Steam shows you as playing while it does. Only Workshop item numbers are sent to Steam.
 
 ### Load order
 
@@ -103,7 +108,7 @@ KnoxWard's data is in `%LOCALAPPDATA%\KnoxWard` on Windows and `~/.local/share/K
 dotnet run Pack-Linux.cs
 dotnet run --project OfflineChecks/OfflineChecks.csproj
 dotnet run --project UiChecks/UiChecks.csproj
-dotnet run --project OfflineChecks/OfflineChecks.csproj -- --clamav dist/third-party/ClamAV
+dotnet run --project OfflineChecks/OfflineChecks.csproj -- --clamav none
 dotnet publish OfflineChecks/OfflineChecks.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/offline-checks
 dist/offline-checks/OfflineChecks.exe --sandbox-probe
 ```
