@@ -16,6 +16,40 @@ public partial class MainWindow
     private Point grabbed, pointer;
     private bool dragging;
     private readonly DispatcherTimer edgeScroll = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private IReadOnlyList<Conflict> clashes = [];
+    private Task? indexing;
+
+    private string IndexCache => Path.Combine(library.Root, "index");
+    private Mod[] OrderedMods => [.. LoadOrder.Current(library, Profile).Select(entry => entry.Mod)];
+
+    // Reads what enabled mods change while nothing else is going on, so Autosort doesn't have to wait
+    private void StartIndexing()
+    {
+        if (fixture || indexing is { IsCompleted: false })
+            return;
+        var mods = library.State.Profiles.SelectMany(profile => LoadOrder.Current(library, profile)).Select(entry => entry.Mod).DistinctBy(mod => mod.Key).ToArray();
+        indexing = Task.Run(() => ModIndexes.Build(IndexCache, mods, _ => { }, CancellationToken.None)).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+        {
+            if (ordering && !working)
+                RefreshInPlace();
+        }));
+    }
+
+    // Only from what is already read, so it never waits on the disk
+    private void UpdateClashes()
+    {
+        clashes = ordering && ModIndexes.AllKnown(OrderedMods) ? LoadOrder.Check(library, Profile) : [];
+        var look = clashes.Count(conflict => !conflict.Decided);
+        ConflictsButton.IsVisible = clashes.Count != 0;
+        ConflictsButton.Content = look == 0 ? $"Conflicts ({clashes.Count})" : $"Conflicts ({look} to look at)";
+    }
+
+    private async void ShowConflicts(object? sender, RoutedEventArgs e)
+    {
+        if (working || clashes.Count == 0)
+            return;
+        await new ConflictsWindow(this, library, clashes).ShowDialog(this);
+    }
 
     private void SetUpOrdering()
     {
@@ -35,16 +69,40 @@ public partial class MainWindow
         Refresh();
     }
 
-    private void Autosort(object? sender, RoutedEventArgs e)
+    private async void Autosort(object? sender, RoutedEventArgs e)
     {
         if (working)
             return;
+        // The first time only: later sorts use what was already read
+        if (!fixture && !ModIndexes.AllKnown(OrderedMods))
+        {
+            var mods = OrderedMods;
+            var finished = false;
+            await Work(async (progress, token) =>
+            {
+                await Task.Yield();
+                progress("Checking what your mods change. Only the first sort, or after mod updates, takes this long.");
+                ModIndexes.Build(IndexCache, mods, progress, token);
+                finished = true;
+                return "";
+            }, canScan: true, job: "check");
+            if (!finished)
+                return;
+        }
         var former = Profile.Order.ToList();
-        var moved = LoadOrder.Sort(library, Profile);
-        if (moved)
+        var result = LoadOrder.Sort(library, Profile);
+        if (result.Moved)
             undo = (Profile, former);
         Refresh();
-        Status.Text = moved ? "Sorted. Frameworks load first, add-ons after the mods they change, and translations last." : "The load order is already sorted.";
+        var look = result.Conflicts.Count(conflict => !conflict.Decided);
+        var reasons = result.Reasons.Count switch
+        {
+            0 => "",
+            1 => $" {result.Reasons[0]}.",
+            _ => $" {result.Reasons[0]}, and {result.Reasons.Count - 1} more moves for conflicts."
+        };
+        Status.Text = (result.Moved ? "Sorted." + reasons : "The load order is already sorted.")
+            + (look == 0 ? "" : $" {look} {(look == 1 ? "conflict needs" : "conflicts need")} a look: see Conflicts.");
     }
 
     private void UndoOrder(object? sender, RoutedEventArgs e)

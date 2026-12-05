@@ -10,7 +10,7 @@ public enum ModKind { Game, ZombieBuddy, Agent, Library }
 public sealed record Mod(string Key, string Name, string Source, string ModId, string? WorkshopId,
     ModKind Kind, string[] Requires, string? MinBuild = null, string? MaxBuild = null,
     string? MinBuddy = null, string? MaxBuddy = null, bool LuaOnly = false,
-    string[]? LoadAfter = null, string[]? LoadBefore = null, ModRole Role = ModRole.Other)
+    string[]? LoadAfter = null, string[]? LoadBefore = null, ModRole Role = ModRole.Other, string[]? Incompatible = null)
 {
     public bool Package => Kind is ModKind.Game or ModKind.ZombieBuddy;
     public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
@@ -108,7 +108,7 @@ public static class Discovery
         return new(key, info.GetValueOrDefault("name", id), root, id, workshopId,
             usesJava ? ModKind.ZombieBuddy : ModKind.Game, [.. requires], info.GetValueOrDefault("versionMin"),
             info.GetValueOrDefault("versionMax"), info.GetValueOrDefault("ZBVersionMin"), info.GetValueOrDefault("ZBVersionMax"),
-            !usesJava && HasNoCode(root), List("loadModAfter"), List("loadModBefore"), Role(root, rules));
+            !usesJava && HasNoCode(root), List("loadModAfter"), List("loadModBefore"), Role(root, rules), List("incompatible"));
 
         string[] List(string name) => [.. rules.GetValueOrDefault(name, "").Split(',').Select(value => value.Trim().TrimStart('\\')).Where(value => value.Length != 0)];
     }
@@ -150,6 +150,13 @@ public static class Discovery
 
     internal static IEnumerable<string> InfoFiles(string root) => VersionFolders(root)
         .Prepend(Path.Combine(root, "common")).Select(path => Path.Combine(path, "mod.info")).Where(File.Exists);
+
+    /// <summary>The folders the game takes a mod's files from, in the order it reads them: common, then the newest 42 folder.</summary>
+    internal static string[] ContentFolders(string root)
+    {
+        string[] folders = [.. new[] { Path.Combine(root, "common") }.Where(Directory.Exists).Concat(VersionFolders(root).Take(1))];
+        return folders.Length == 0 ? [root] : folders;
+    }
 
     private static IEnumerable<string> VersionFolders(string root) => Directories(root)
         .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))

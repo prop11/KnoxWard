@@ -115,11 +115,11 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button x:Name="JarButton" Content="Import JAR" Click="ImportJar" Margin="0,0,7,0"/>
-          <Button x:Name="PauseButton" Click="TogglePause" Margin="0,0,7,0" AutomationProperties.Name="Pause or resume antivirus scans">
-            <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseIcon" Text="&#xE769;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock x:Name="PauseLabel" Text="Pause scans"/></StackPanel>
+          <Button x:Name="PauseButton" Click="TogglePause" Margin="0,0,7,0" AutomationProperties.Name="Pause or resume virus scans">
+            <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseIcon" Text="&#xE769;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock x:Name="PauseLabel" Text="Pause virus scans"/></StackPanel>
           </Button>
-          <Button x:Name="ScanButton" Click="ScanNewMods">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock Text="Scan for new mods"/></StackPanel>
+          <Button x:Name="ScanButton" Click="ScanNewMods" ToolTip.Tip="Look for mods you added or subscribed to. New ones are then virus scanned.">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Classes="IconText" FontSize="13" Margin="0,0,7,0"/><TextBlock Text="Find new mods"/></StackPanel>
           </Button>
         </StackPanel>
       </Grid>
@@ -140,6 +140,7 @@
           <Button Content="Disable all" Click="DisableShown" ToolTip.Tip="Disable every mod in this list"/>
         </StackPanel>
         <StackPanel x:Name="OrderActions" Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="ConflictsButton" Click="ShowConflicts" Margin="0,0,7,0" IsVisible="False" ToolTip.Tip="Mods that change the same things, and which one wins"/>
           <Button x:Name="UndoButton" Content="Undo" Click="UndoOrder" Margin="0,0,7,0"/>
           <Button Content="Autosort" Click="Autosort" Classes="Primary"/>
         </StackPanel>
@@ -229,7 +230,7 @@
                 <Button x:Name="ApproveButton" Content="Allow" AutomationProperties.Name="Allow this version" Classes="Choice" Click="ApproveVersion" Margin="0,0,6,0"/>
                 <Button x:Name="DenyButton" Content="Don't load" AutomationProperties.Name="Don't load this version" Classes="Choice" Click="DenyVersion"/>
               </WrapPanel>
-              <Button x:Name="RetryButton" Content="Scan again" Click="ScanAgain" Classes="Primary" Margin="0,10,0,0"/>
+              <Button x:Name="RetryButton" Content="Virus scan again" Click="ScanAgain" Classes="Primary" Margin="0,10,0,0"/>
               <Button x:Name="ReportButton" Content="Show full scan report" Click="ShowReport" Margin="0,5,0,0"/>
               <Button x:Name="BypassButton" Content="Allow without antivirus" Click="AllowUnscanned" Classes="TextButton"
                       Foreground="{StaticResource Attention}" Margin="0,6,0,0"/>
@@ -247,7 +248,7 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="Status" Classes="Quiet" FontSize="12" VerticalAlignment="Center"/>
         <ProgressBar Grid.Column="1" x:Name="Busy" Height="4" VerticalAlignment="Center" Foreground="{StaticResource Accent}" IsIndeterminate="True" IsVisible="False"/>
-        <Button Grid.Column="2" x:Name="CancelButton" Content="Cancel scan" Click="CancelScan" Padding="10,3" FontSize="12" Margin="10,0,0,0" IsVisible="False"/>
+        <Button Grid.Column="2" x:Name="CancelButton" Content="Cancel" Click="CancelScan" Padding="10,3" FontSize="12" Margin="10,0,0,0" IsVisible="False"/>
       </Grid>
     </Grid>
   </Grid>

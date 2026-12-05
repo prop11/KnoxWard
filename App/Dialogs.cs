@@ -124,6 +124,44 @@ internal sealed class SavesWindow : EditDialog
     }
 }
 
+internal sealed class ConflictsWindow : EditDialog
+{
+    internal ConflictsWindow(Window owner, Library library, IReadOnlyList<Conflict> conflicts)
+        : base(owner, "Conflicts", "Mods that change the same things. The one that loads later wins, except where it says otherwise.")
+    {
+        string Name(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? key;
+        Section("Needs a look", conflicts.Where(conflict => conflict.Fixable && !conflict.Decided));
+        Section("Load order can't fix these", conflicts.Where(conflict => !conflict.Fixable));
+        Section("Sorted out", conflicts.Where(conflict => conflict.Decided));
+        Buttons("Done", cancel: false);
+
+        void Section(string title, IEnumerable<Conflict> items)
+        {
+            var list = items.ToArray();
+            if (list.Length == 0)
+                return;
+            Add(new TextBlock { Text = $"{title}  ({list.Length})", FontWeight = FontWeight.SemiBold, FontSize = 16 });
+            foreach (var conflict in list)
+            {
+                var card = new StackPanel { Spacing = 3 };
+                card.Children.Add(new TextBlock
+                {
+                    Text = conflict.Kind == ConflictKind.Incompatible ? $"{Name(conflict.Loser)} and {Name(conflict.Winner)}" : $"{Name(conflict.Winner)} wins over {Name(conflict.Loser)}",
+                    FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
+                });
+                card.Children.Add(new TextBlock { Text = conflict.Reason, TextWrapping = TextWrapping.Wrap });
+                if (conflict.Items.Length != 0)
+                    card.Children.Add(new TextBlock
+                    {
+                        Text = string.Join("\n", conflict.Items.Take(4)) + (conflict.Items.Length > 4 ? $"\nand {conflict.Items.Length - 4} more" : ""),
+                        Classes = { "Quiet" }, FontSize = 12, TextWrapping = TextWrapping.Wrap
+                    });
+                Add(new Border { Child = card, Background = (IBrush)this.FindResource("Raised")!, CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 9) });
+            }
+        }
+    }
+}
+
 internal sealed class ProfileWindow : EditDialog
 {
     public bool ChooseSaves { get; private set; }

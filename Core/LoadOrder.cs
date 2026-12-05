@@ -9,6 +9,9 @@ public enum ModRole { Other, World, Translation }
 /// The order the enabled mods load in. When two mods change the same thing, the later one wins. The game always loads
 /// what a mod requires before it, so every order here does too.
 /// </summary>
+/// <summary>Moved says whether the order changed. Partial means some mods weren't checked for clashes yet.</summary>
+public sealed record SortResult(bool Moved, IReadOnlyList<Conflict> Conflicts, IReadOnlyList<string> Reasons, bool Partial);
+
 public static partial class LoadOrder
 {
     /// <summary>The player's order, with newly enabled mods at the end.</summary>
@@ -31,25 +34,20 @@ public static partial class LoadOrder
     }
 
     /// <summary>
-    /// Frameworks first, then maps and tiles, other mods, mods that change those, and translations last. Within a group
-    /// the player's order stays. The rules mods set themselves come before all of that.
+    /// The mods' own rules come first. Then a mod that clashes with another goes after it when it is clearly the
+    /// patch: it says so, it replaces a big share of the other's files, or it builds on Lua the other replaces.
+    /// After that, frameworks, maps and tiles, other mods, mods that change those, and translations last. Within a
+    /// group the player's order stays.
     /// </summary>
-    public static bool Sort(Library library, Profile profile)
+    public static SortResult Sort(Library library, Profile profile, Func<Mod, ModIndex?>? index = null)
     {
+        index ??= ModIndexes.Known;
         var mods = Current(library, profile).Select(entry => entry.Mod).ToArray();
-        var place = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < mods.Length; i++)
-            place.TryAdd(mods[i].ModId, i);
-        var first = mods.Select(_ => new HashSet<int>()).ToArray();
-        for (var i = 0; i < mods.Length; i++)
-        {
-            foreach (var id in mods[i].Requires.Concat(mods[i].LoadAfter ?? []))
-                if (place.TryGetValue(id, out var other) && other != i)
-                    first[i].Add(other);
-            foreach (var id in mods[i].LoadBefore ?? [])
-                if (place.TryGetValue(id, out var other) && other != i)
-                    first[other].Add(i);
-        }
+        var first = Rules(mods);
+        var pairs = Conflicts.Find(mods, index);
+        var hints = Hints(mods, index, pairs, first);
+        foreach (var hint in hints)
+            first[hint.After].Add(hint.Before);
 
         // Whatever has to load before a mod belongs at least as early as that mod
         var groups = Groups(library, mods);
@@ -78,7 +76,73 @@ public static partial class LoadOrder
         var moved = !order.SequenceEqual(mods.Select(mod => mod.Key));
         profile.Order = order;
         library.Save();
-        return moved;
+        var was = mods.Select((mod, i) => (mod.Key, i)).ToDictionary(item => item.Key, item => item.i);
+        var reasons = hints.Where(hint => !hint.Rule && was[mods[hint.After].Key] < was[mods[hint.Before].Key]).Select(hint => hint.Reason).ToArray();
+        return new(moved, Conflicts.Describe(mods, pairs, order, hints), reasons, !ModIndexes.AllKnown(mods));
+    }
+
+    /// <summary>The clashes in the profile's current order, without changing it.</summary>
+    public static IReadOnlyList<Conflict> Check(Library library, Profile profile, Func<Mod, ModIndex?>? index = null)
+    {
+        index ??= ModIndexes.Known;
+        var mods = Current(library, profile).Select(entry => entry.Mod).ToArray();
+        var pairs = Conflicts.Find(mods, index);
+        return Conflicts.Describe(mods, pairs, [.. mods.Select(mod => mod.Key)], Hints(mods, index, pairs, Rules(mods)));
+    }
+
+    // first[i] holds what has to load before mod i
+    private static HashSet<int>[] Rules(Mod[] mods)
+    {
+        var place = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < mods.Length; i++)
+            place.TryAdd(mods[i].ModId, i);
+        var first = mods.Select(_ => new HashSet<int>()).ToArray();
+        for (var i = 0; i < mods.Length; i++)
+        {
+            foreach (var id in mods[i].Requires.Concat(mods[i].LoadAfter ?? []))
+                if (place.TryGetValue(id, out var other) && other != i)
+                    first[i].Add(other);
+            foreach (var id in mods[i].LoadBefore ?? [])
+                if (place.TryGetValue(id, out var other) && other != i)
+                    first[other].Add(i);
+        }
+        return first;
+    }
+
+    // A hint that goes against the mods' own rules, or an earlier hint, is left out
+    private static List<OrderHint> Hints(Mod[] mods, Func<Mod, ModIndex?> index, Dictionary<(int, int), Conflicts.Pair> pairs, HashSet<int>[] rules)
+    {
+        var first = rules.Select(set => new HashSet<int>(set)).ToArray();
+        var result = new List<OrderHint>();
+        foreach (var ((a, b), pair) in pairs.OrderBy(item => item.Key))
+        {
+            if (Needs(rules, a, b))
+                result.Add(new(a, b, $"{mods[a].Name} loads after {mods[b].Name} by its own rules", Rule: true));
+            else if (Needs(rules, b, a))
+                result.Add(new(b, a, $"{mods[b].Name} loads after {mods[a].Name} by its own rules", Rule: true));
+            else if (pair.Files.Count + pair.Lua.Count != 0 && Conflicts.Hint(mods, index, a, b, pair) is { } hint && !Needs(first, hint.Before, hint.After))
+            {
+                first[hint.After].Add(hint.Before);
+                result.Add(hint);
+            }
+        }
+        return result;
+    }
+
+    // Whether mod has to load after other, directly or through what it needs
+    private static bool Needs(HashSet<int>[] first, int mod, int other)
+    {
+        var seen = new HashSet<int>();
+        var stack = new Stack<int>([mod]);
+        while (stack.TryPop(out var at))
+            foreach (var next in first[at])
+            {
+                if (next == other)
+                    return true;
+                if (seen.Add(next))
+                    stack.Push(next);
+            }
+        return false;
     }
 
     private static int[] Groups(Library library, Mod[] mods)

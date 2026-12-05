@@ -215,7 +215,7 @@ public partial class MainWindow : Window
         {
             resumeRequested = false;
             activeScan?.Cancel();
-            Status.Text = activeScan is null ? "Antivirus scans paused." : "Stopping the active scan...";
+            Status.Text = activeScan is null ? "Virus scans paused." : "Stopping the virus scan...";
         }
         else if (working)
             resumeRequested = true;
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
 
     private void RenderPause()
     {
-        PauseLabel.Text = library.State.ScansPaused ? "Resume scans" : "Pause scans";
+        PauseLabel.Text = library.State.ScansPaused ? "Resume virus scans" : "Pause virus scans";
         PauseIcon.Text = library.State.ScansPaused ? "\uE768" : "\uE769";
     }
 
@@ -276,6 +276,7 @@ public partial class MainWindow : Window
         ImportActions.IsVisible = JarButton.IsVisible = importing;
         LibraryFilters.IsVisible = !importing && !ordering;
         OrderActions.IsVisible = ordering;
+        UpdateClashes();
         UndoButton.IsVisible = undo?.Profile == Profile;
         BulkButton.IsEnabled = selected.Count != 0;
         RenderPause();
@@ -309,7 +310,7 @@ public partial class MainWindow : Window
         var needs = entry is null ? null : missing.GetValueOrDefault(entry.Mod.Key);
         ToggleButton.IsEnabled = enabled || needs is null;
         MissingCard.IsVisible = needs is not null;
-        MissingText.Text = needs is null ? "" : $"Install {string.Join(" and ", needs)} to use this mod, then press Scan for new mods.";
+        MissingText.Text = needs is null ? "" : $"Install {string.Join(" and ", needs)} to use this mod, then press Find new mods.";
         DependencyButton.IsVisible = entry?.Mod.Requires.Length > 0;
         DependencyButton.Content = needs is null ? "Resolve dependencies" : "Find in Workshop";
         var allowed = revision?.Decision == VersionDecision.Approved;
@@ -367,7 +368,7 @@ public partial class MainWindow : Window
             ToolTip.SetTip(AccessReport, revision.Findings.Length == 0 ? null : string.Join("\n", revision.Findings.Select(finding => $"{finding.Access}: {finding.Location}").Distinct().Take(20)));
         }
         else
-            AccessReport.Text = library.SkipsScan(entry) ? "Only Lua and game files, so it isn't scanned. You can change this in Settings." : "Scan pending";
+            AccessReport.Text = library.SkipsScan(entry) ? "Only Lua and game files, so it isn't virus scanned. You can change this in Settings." : "Virus scan pending";
     }
 
     private static string Decision(Revision revision) => revision.Decision switch
@@ -493,10 +494,11 @@ public partial class MainWindow : Window
             if (!Discovery.HasOptimiserEngine(game))
                 await OptimiserSetup.Install(game, progress, token);
             library.Import(Discovery.Find(game));
+            ModIndexes.Forget();
             if (library.Optimiser is not { } mod)
             {
                 Workshop(Discovery.OptimiserItem);
-                return "One step left: subscribe to PZO in Steam. When the download finishes, press Scan for new mods and enable it.";
+                return "One step left: subscribe to PZO in Steam. When the download finishes, press Find new mods and enable it.";
             }
             library.EnableAll(profile, [mod]);
             if (!library.State.ScansPaused && library.OptimiserEngine is { } engine && library.NeedsScan(engine))
@@ -516,7 +518,7 @@ public partial class MainWindow : Window
         if (entry is null || entry.Missing)
         {
             Workshop(Discovery.BuddyItem);
-            Status.Text = "Subscribe to ZombieBuddy in Steam. When the download finishes, press Scan for new mods.";
+            Status.Text = "Subscribe to ZombieBuddy in Steam. When the download finishes, press Find new mods.";
             return;
         }
         Profile.Enabled.TryAdd(entry.Mod.Key, null);
@@ -543,8 +545,9 @@ public partial class MainWindow : Window
         await Work(async (progress, token) =>
         {
             library.UpdateReports(token);
-            progress("Detecting installed and subscribed mods");
+            progress("Step 1 of 2: Finding mods. Looking through your Workshop subscriptions and mod folders...");
             library.Import(Discovery.Find(library.State.Game));
+            ModIndexes.Forget();
             var brought = "";
             if (!library.State.Started)
             {
@@ -555,7 +558,7 @@ public partial class MainWindow : Window
             }
             await Dispatcher.UIThread.InvokeAsync(() => Refresh());
             if (library.State.ScansPaused)
-                return $"{brought}{library.State.Entries.Count} mods detected. Antivirus scans are paused.";
+                return $"{brought}Found {library.State.Entries.Count} mods. Virus scans are paused.";
             var required = library.State.Profiles.SelectMany(profile => profile.Enabled.Keys).ToHashSet();
             foreach (var profile in library.State.Profiles)
             {
@@ -566,18 +569,25 @@ public partial class MainWindow : Window
                 && (entry.Mod.Kind != ModKind.Game || required.Contains(entry.Mod.Key)))
                 .OrderByDescending(entry => required.Contains(entry.Mod.Key)).ToArray();
             if (fresh.Length != 0)
-                await library.PrepareScanner(progress, token);
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => CancelButton.Content = "Stop virus scan");
+                await library.PrepareScanner(text => progress($"Step 2 of 2: Virus scan. {text}"), token);
+            }
+            var done = 0;
             foreach (var entry in fresh)
             {
                 token.ThrowIfCancellationRequested();
-                try { await library.Refresh(entry, progress, token); }
+                var place = $"Step 2 of 2: Virus scan, {++done} of {fresh.Length}. ";
+                try { await library.Refresh(entry, text => progress(place + text), token); }
                 catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException
                                                     or System.ComponentModel.Win32Exception) { }
             }
             var pending = library.State.Entries.Values.Count(entry => entry.Current?.Decision == VersionDecision.Pending && entry.Issue is null);
             var blocked = library.State.Entries.Values.Count(entry => entry.Issue is not null);
-            return $"{brought}{library.State.Entries.Count} mods detected  /  {pending} awaiting review  /  {blocked} scan issues";
+            return $"{brought}Found {library.State.Entries.Count} mods" + (fresh.Length == 0 ? ", none new to virus scan" : $", virus scanned {fresh.Length}")
+                + $"  /  {pending} awaiting your review  /  {blocked} virus scan problems";
         }, canScan: true);
+        StartIndexing();
     }
 
     private async Task Review(bool approve)
@@ -612,11 +622,11 @@ public partial class MainWindow : Window
             return;
         await Work(async (progress, token) =>
         {
-            await library.PrepareScanner(progress, token);
-            try { await library.Refresh(entry, progress, token); }
+            await library.PrepareScanner(text => progress($"Virus scan. {text}"), token);
+            try { await library.Refresh(entry, text => progress($"Virus scan. {text}"), token); }
             // The details panel explains what went wrong
             catch (InvalidDataException) when (entry.Issue is not null) { return $"{entry.Mod.Name} is still blocked."; }
-            return $"{entry.Mod.Name} passed its scan.";
+            return $"{entry.Mod.Name} passed its virus scan.";
         }, canScan: true);
     }
 
@@ -925,6 +935,7 @@ public partial class MainWindow : Window
                 return "No mods were updated.";
             var failed = await WorkshopUpdates.Update(game, items, progress, token);
             library.Import(Discovery.Find(game));
+            ModIndexes.Forget();
             await Dispatcher.UIThread.InvokeAsync(() => ShowModUpdates(failed.Count));
             return failed.Count == 0 ? $"Updated {items.Count} {(items.Count == 1 ? "mod" : "mods")}." : $"Updated {items.Count - failed.Count} of {items.Count} mods. Steam could not update the rest.";
         }, canScan: true, job: "update");
@@ -966,7 +977,7 @@ public partial class MainWindow : Window
             Selection choice;
             while (true)
             {
-                choice = await library.Verify(profile, progress, token, allowNewScans: !library.State.ScansPaused);
+                choice = await library.Verify(profile, text => progress($"Checking mods before launch. {text}"), token, allowNewScans: !library.State.ScansPaused);
                 var undecided = choice.Skipped.Where(item => item.Review is not null).ToArray();
                 if (undecided.Length == 0)
                     break;
@@ -1057,7 +1068,7 @@ public partial class MainWindow : Window
         Busy.IsVisible = true;
         CancelButton.IsVisible = canScan;
         CancelButton.IsEnabled = true;
-        CancelButton.Content = $"Cancel {job}";
+        CancelButton.Content = job == "scan" ? "Cancel" : $"Cancel {job}";
         try
         {
             var token = cancellation?.Token ?? CancellationToken.None;
@@ -1072,8 +1083,9 @@ public partial class MainWindow : Window
         {
             Status.Text = job switch
             {
-                "scan" => "Scan stopped. Completed results are kept.",
+                "scan" => "Stopped. Mods already virus scanned keep their results.",
                 "copy" => "Copy stopped. Saves already copied are kept.",
+                "check" => "Stopped. Autosort carries on from here next time.",
                 _ => "Update stopped."
             };
         }
@@ -1120,29 +1132,30 @@ public partial class MainWindow : Window
         public IBrush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
         public IBrush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });
         public bool Incomplete => Entry.Issue is null && window.missing.ContainsKey(Entry.Mod.Key);
-        public string Status => Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
+        public string Status => window.ordering && window.clashes.Any(conflict => !conflict.Decided && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
+            : Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"
             : Entry.Current is { AntivirusSkipped: true, Decision: VersionDecision.Approved } ? "Allowed unscanned"
-            : Entry.Current is { AntivirusSkipped: false } current && current.Scanner != window.library.ScannerName ? "Scan pending"
+            : Entry.Current is { AntivirusSkipped: false } current && current.Scanner != window.library.ScannerName ? "Virus scan pending"
             : Entry.Current?.Decision switch
             {
                 VersionDecision.Denied => "Won't load",
                 VersionDecision.Pending => "Needs decision",
                 VersionDecision.Approved => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Allowed",
-                _ => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Scan pending" : "Detected"
+                _ => window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Virus scan pending" : "Detected"
             };
         public IBrush StatusBrush => Resource(Status switch
         {
             "Scan blocked" or "Won't load" or "Source missing" => "Danger",
-            "Missing dependency" or "Needs decision" or "Scan pending" or "Allowed unscanned" => "Attention",
+            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" => "Attention",
             "Enabled" or "Allowed" or "Pinned" => "Positive",
             _ => "Muted"
         });
         public IBrush StatusBackground => Resource(Status switch
         {
             "Scan blocked" or "Won't load" or "Source missing" => "DangerSurface",
-            "Missing dependency" or "Needs decision" or "Scan pending" or "Allowed unscanned" => "AttentionSurface",
+            "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" => "AttentionSurface",
             "Enabled" or "Allowed" or "Pinned" => "PositiveSurface",
             _ => "Raised"
         });

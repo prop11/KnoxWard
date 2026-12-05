@@ -349,7 +349,7 @@ try
     library.EnableAll(sorting, library.State.Entries.Values.Where(entry => entry.Mod.Source.Contains("sort", StringComparison.Ordinal)));
     string Order() => string.Join(' ', LoadOrder.Current(library, sorting).Select(entry => entry.Mod.ModId));
     string Key(string id) => library.State.Entries.Values.Single(entry => entry.Mod.ModId == id).Mod.Key;
-    Require(LoadOrder.Sort(library, sorting) && !LoadOrder.Sort(library, sorting), "Sorting was not stable.");
+    Require(LoadOrder.Sort(library, sorting).Moved && !LoadOrder.Sort(library, sorting).Moved, "Sorting was not stable.");
     var sorted = Order().Split(' ').ToList();
     Require(sorted.IndexOf("First") < sorted.IndexOf("Toolkit") && sorted.IndexOf("Early") < sorted.IndexOf("Vehicles") && sorted.IndexOf("Toolkit") < sorted.IndexOf("Vehicles")
         && sorted.IndexOf("Town") < sorted.IndexOf("Addon") && sorted.IndexOf("Vehicles") < sorted.IndexOf("Addon") && sorted[^1] == "Words", "Autosort gave a poor order: " + Order());
@@ -379,6 +379,106 @@ try
     sorting.Strict = true;
     GameLaunch.Prepare(library, sorting, inUse, home);
     Require(!new DirectoryInfo(Path.Combine(visible, "mods")).EnumerateDirectories().Any(item => item.LinkTarget is not null) && Directory.Exists(forgotten), "The strict sandbox could reach the player's mods.");
+
+    // Conflicts: what the game really resolves by load order, and what it doesn't
+    {
+        var clashRoot = Path.Combine(root, "clashes");
+        var clashHome = Path.Combine(clashRoot, "Zomboid");
+        var clashSteam = Path.Combine(clashRoot, "Steam");
+        void Put(string mod, string relative, string text) { var path = Path.Combine(mod, "42", relative); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, text); }
+        var item = Path.Combine(clashSteam, "steamapps", "workshop", "content", "108600", "9001", "mods");
+        var guns = CreateMod(Path.Combine(item, "Guns"), "Guns", "");
+        var extended = CreateMod(Path.Combine(item, "GunsExtended"), "GunsExtended", "");
+        var holster = CreateMod(Path.Combine(clashHome, "mods", "Holster"), "Holster", "");
+        var retexture = CreateMod(Path.Combine(clashHome, "mods", "Retexture"), "Retexture", "");
+        var pack = CreateMod(Path.Combine(clashHome, "mods", "BigPack"), "BigPack", "");
+        var lite = CreateMod(Path.Combine(clashHome, "mods", "Lite"), "Lite", "incompatible=\\Guns\n");
+        var copy = CreateMod(Path.Combine(clashHome, "mods", "SameFiles"), "SameFiles", "");
+        Put(guns, "media/lua/client/Guns.lua", "GunMenu = GunMenu or {}\nfunction GunMenu.open()\nend\nlocal function helper() end\n");
+        Put(guns, "media/scripts/guns.txt", "module Base\n{\n    item Pistol\n    {\n        Weight = 1,\n    }\n    model PistolModel\n    {\n    }\n}\n");
+        Put(extended, "media/scripts/guns_extended.txt", "module Base\n{\n    item Pistol\n    {\n        Weight = 2,\n    }\n}\n");
+        foreach (var name in new[] { "a", "b" })
+        {
+            Put(guns, $"media/textures/{name}.png", "original " + name);
+            Put(extended, $"media/textures/{name}.png", "extended version " + name);
+        }
+        Put(holster, "media/lua/client/Holster.lua", "local old = GunMenu.open\nfunction GunMenu.open()\n    old()\nend\n");
+        for (var i = 0; i < 10; i++)
+            Put(pack, $"media/textures/tex{i}.png", $"pack {i}");
+        for (var i = 0; i < 3; i++)
+            Put(retexture, $"media/textures/tex{i}.png", $"better texture {i}");
+        foreach (var folder in new[] { guns, copy, lite })
+        {
+            Put(folder, "media/lua/client/shared_helper.lua", "-- the same file in every folder\n");
+            Put(folder, "media/sandbox-options.txt", "VERSION = 1,\n" + Path.GetFileName(folder));
+            Put(folder, "media/registries.lua", "-- " + Path.GetFileName(folder));
+            Put(folder, "media/lua/shared/Translate/EN/UI_EN.txt", "UI_EN = { " + Path.GetFileName(folder) + " }");
+        }
+        var clashLibrary = new Library(Path.Combine(clashRoot, "data"), new FixtureAntivirus());
+        clashLibrary.Import(Discovery.Find(home: clashHome, libraries: [clashSteam]));
+        var clashing = clashLibrary.State.Profiles[0];
+        string Id(string key) => clashLibrary.State.Entries[key].Mod.ModId;
+        string ClashKey(string id) => clashLibrary.State.Entries.Values.Single(entry => entry.Mod.ModId == id).Mod.Key;
+        foreach (var id in new[] { "Holster", "Retexture", "BigPack", "Guns", "GunsExtended", "Lite", "SameFiles" })
+            clashing.Enabled[ClashKey(id)] = null;
+        var clashMods = LoadOrder.Current(clashLibrary, clashing).Select(entry => entry.Mod).ToArray();
+        var cache = Path.Combine(clashRoot, "index");
+        ModIndexes.Forget();
+        Require(!ModIndexes.AllKnown(clashMods), "Mods counted as checked before they were read.");
+        ModIndexes.Build(cache, clashMods, _ => { }, CancellationToken.None);
+        var result = LoadOrder.Sort(clashLibrary, clashing);
+        var placed = LoadOrder.Current(clashLibrary, clashing).Select(entry => entry.Mod.ModId).ToList();
+        Require(result.Moved && !result.Partial && placed.IndexOf("Holster") > placed.IndexOf("Guns") && placed.IndexOf("Retexture") > placed.IndexOf("BigPack"),
+            "A wrap or an add-on did not go after the mod it changes: " + string.Join(' ', placed));
+        Require(result.Reasons.Any(reason => reason.Contains("builds on GunMenu.open", StringComparison.Ordinal)) && result.Reasons.Any(reason => reason.Contains("add-on", StringComparison.Ordinal)),
+            "Autosort did not say why it moved mods: " + string.Join(" / ", result.Reasons));
+        Require(!LoadOrder.Sort(clashLibrary, clashing).Moved, "Sorting with conflicts was not stable.");
+        var clashList = result.Conflicts;
+        Require(clashList.Any(conflict => conflict.Kind == ConflictKind.Incompatible && !conflict.Fixable && new[] { Id(conflict.Winner), Id(conflict.Loser) }.Order().SequenceEqual(["Guns", "Lite"])),
+            "A mod's incompatible= was not shown.");
+        Require(clashList.Count(conflict => conflict.Reason.Contains("same Workshop item", StringComparison.Ordinal)) == 1
+            && clashList.Any(conflict => conflict.Kind == ConflictKind.Script && !conflict.Fixable && conflict.Items.SequenceEqual(["item Base.Pistol"])),
+            "An original and an extended version of one mod were not flagged, or the item clash was missed.");
+        Require(!clashList.Any(conflict => conflict.Items.Any(path => path.Contains("translate", StringComparison.Ordinal) || path.Contains("sandbox-options", StringComparison.Ordinal)
+                || path.Contains("registries", StringComparison.Ordinal) || path.Contains("shared_helper", StringComparison.Ordinal) || path.Contains("model", StringComparison.Ordinal))),
+            "Files the game reads from every mod, or identical files, were counted as conflicts.");
+        Require(clashList.Where(conflict => conflict.Kind == ConflictKind.Lua).All(conflict => conflict.Decided && Id(conflict.Winner) == "Holster"), "The Lua wrap was not marked as sorted out.");
+        Require(LoadOrder.Check(clashLibrary, clashing).Count == clashList.Count, "Checking the order clashList different conflicts than sorting.");
+
+        // An updated mod is read again, and only that one
+        Put(holster, "media/lua/client/Holster.lua", "local old = GunMenu.open\nfunction GunMenu.open()\n    old()\nend\nfunction GunMenu.close()\nend\n");
+        File.SetLastWriteTimeUtc(Path.Combine(holster, "42", "media", "lua", "client", "Holster.lua"), DateTime.UtcNow.AddMinutes(1));
+        ModIndexes.Forget();
+        ModIndexes.Build(cache, clashMods, _ => { }, CancellationToken.None);
+        Require(ModIndexes.Known(clashMods.Single(mod => mod.ModId == "Holster"))!.Lua.Any(definition => definition.Name == "GunMenu.close"), "A changed mod was not read again.");
+
+        // A long list, already read: Autosort has to stay quick
+        var big = new Library(Path.Combine(clashRoot, "big"), new FixtureAntivirus());
+        var many = new Profile();
+        var indexes = new Dictionary<string, ModIndex>();
+        for (var i = 0; i < 500; i++)
+        {
+            var made = new Mod($"big:{i}", $"Mod {i}", Path.Combine(clashRoot, "none", i.ToString()), $"Mod{i}", (i / 5).ToString(), ModKind.Game, i % 7 == 0 && i > 0 ? [$"Mod{i - 1}"] : []);
+            big.State.Entries[made.Key] = new() { Mod = made };
+            many.Enabled[made.Key] = null;
+            var files = new Dictionary<string, IndexedFile>();
+            for (var f = 0; f < 200; f++)
+                files[$"media/textures/mod{i}/file{f}.png"] = new($"x{i}-{f}", f);
+            // Every tenth mod retextures part of the one before it
+            if (i % 10 == 1)
+                for (var f = 0; f < 80; f++)
+                    files[$"media/textures/mod{i - 1}/file{f}.png"] = new($"y{i}-{f}", 1000 + f);
+            indexes[made.Key] = new("", files, [new($"Shared.fn{i % 40}", $"media/lua/client/m{i}.lua", i % 3 == 0)],
+                [new($"item Base.Thing{i % 60}", $"media/scripts/m{i}.txt")]);
+        }
+        LoadOrder.Sort(big, many, mod => indexes.GetValueOrDefault(mod.Key));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var bigResult = LoadOrder.Sort(big, many, mod => indexes.GetValueOrDefault(mod.Key));
+        clock.Stop();
+        Console.WriteLine($"Autosort with 500 mods: {clock.ElapsedMilliseconds} ms, {bigResult.Conflicts.Count} conflicts");
+        Require(clock.ElapsedMilliseconds < 1000, $"Autosort took {clock.ElapsedMilliseconds} ms with 500 mods.");
+        Require(bigResult.Conflicts.Any(conflict => conflict.Decided && conflict.Kind == ConflictKind.Files), "The long list found no add-ons.");
+    }
 
     // Uses the real Recycle Bin, so not on someone's own PC
     if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CI") is not null)

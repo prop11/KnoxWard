@@ -100,6 +100,14 @@ try
     Save(changing, "saves-change");
     Require(changing.GetVisualDescendants().OfType<Button>().Any(item => Equals(item.Content, "Cancel")), "Changing saves later can't be cancelled.");
     Save(new SettingsWindow(window, library, profile, () => Task.FromResult<NewVersion?>(null)), "settings");
+    Conflict[] sample = [
+        new(ConflictKind.Files, "fixture-patch", "fixture-map", ["media/maps/knox/0_0.lotheader", "media/textures/road.png"], "Boots patch replaces 2 files of Knox County map pack. No clear patch here, so your order stays and Boots patch wins. Drag to change it.", true, false),
+        new(ConflictKind.Incompatible, "fixture-view", "fixture-limbs", ["item Base.Pistol"], "Project Real Limbs and Viewpoint come from the same Workshop item and change the same things, so they may be two versions of one mod. If its Workshop page says to pick one, keep only that one on.", false, false),
+        new(ConflictKind.Lua, "fixture-limbs", "fixture-buddy", ["ISHotbar.refresh"], "Both change ISHotbar.refresh in Lua, and the later one wins. Project Real Limbs builds on ISHotbar.refresh instead of replacing it, so it goes after ZombieBuddy to keep both.", true, true)];
+    var conflictsView = new ConflictsWindow(window, library, sample);
+    Save(conflictsView, "conflicts");
+    Require(conflictsView.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Needs a look  (1)")
+        && conflictsView.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Load order can't fix these  (1)"), "Conflicts are not grouped.");
     Console.WriteLine("PASS window, filters, selection, enable all, missing dependencies, pause and dialogs");
 
     void Click(string name)
@@ -234,10 +242,10 @@ try
         Click("Autosort");
         Require(Loading("fixture-buddy", "fixture-view", "fixture-map", "fixture-limbs"), "Autosort did not put the framework first.");
         Click("Library");
-        Click("Pause or resume antivirus scans");
-        Require(library.State.ScansPaused && window.PauseLabel.Text == "Resume scans", "Pause did not stop the queue.");
-        Click("Pause or resume antivirus scans");
-        Require(!library.State.ScansPaused && window.PauseLabel.Text == "Pause scans", "Resume did not reopen the queue.");
+        Click("Pause or resume virus scans");
+        Require(library.State.ScansPaused && window.PauseLabel.Text == "Resume virus scans", "Pause did not stop the queue.");
+        Click("Pause or resume virus scans");
+        Require(!library.State.ScansPaused && window.PauseLabel.Text == "Pause virus scans", "Resume did not reopen the queue.");
     }
 }
 finally { Directory.Delete(data, true); }
