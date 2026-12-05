@@ -71,7 +71,7 @@ internal class EditDialog : Window
 
 internal sealed class SettingsWindow : EditDialog
 {
-    public bool GameChanged { get; private set; }
+    public bool Rescan { get; private set; }
 
     internal SettingsWindow(Window owner, Library library, Profile profile)
         : base(owner, "Installation settings", "")
@@ -93,9 +93,18 @@ internal sealed class SettingsWindow : EditDialog
             library.State.Game = dialog.FolderName;
             library.Save();
             game.Text = dialog.FolderName;
-            GameChanged = true;
+            Rescan = true;
         };
         Add(choose);
+
+        var skipLua = new CheckBox { Content = "Don't scan mods that only contain Lua and game files", IsChecked = library.State.SkipLuaMods };
+        skipLua.Click += (_, _) =>
+        {
+            library.State.SkipLuaMods = skipLua.IsChecked == true;
+            library.Save();
+            Rescan |= !library.State.SkipLuaMods;
+        };
+        Add(skipLua);
 
         Add(new TextBlock { Text = $"Strict sandbox for {profile.Name}", FontWeight = FontWeights.SemiBold });
         Add(new TextBlock { Text = "Runs a private copy of the game that can't reach your other files. Steam and multiplayer don't work in it, so it is for single-player.", TextWrapping = TextWrapping.Wrap });

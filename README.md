@@ -7,6 +7,7 @@ Windows desktop mod manager for Project Zomboid Build 42. To package it from thi
 1. Open **Library** to see items KnoxWard found across Steam libraries and local mod folders. New mods are scanned when KnoxWard opens and when you press **Scan for new mods**. Enabled mods are checked for changes before launch.
 2. Open **Import mods** to add items to the active profile. Search before using **Select all** to select only the visible results. **Import JAR** accepts standalone Java agents and libraries.
    In **Library**, **Enable all** and **Disable all** apply to the mods in the list, so pick **Java** or **Lua** or search first to narrow them down. **Enable all** leaves out second copies of a mod and mods with a missing dependency.
+   A mod with a missing dependency can't be enabled. It's marked **Missing dependency** and listed under **Needs review**.
 3. Use **Resolve dependencies** to add available dependencies. If ZombieBuddy is missing, the button offers its exact Steam Workshop item. Subscribe in Steam, then press **Scan for new mods** when the download finishes. For other missing dependencies, it opens a Workshop search for the mod ID.
 4. Press **Play**. Steam has to be running. The first time a Java mod would load, KnoxWard shows what it can do and where, and you choose **Allow** or **Don't load**. The game starts without the mods you turn down and without anything that needs them. An updated Java mod asks again.
 5. **Use previous allowed version** pins an older copy to the profile.
@@ -34,7 +35,8 @@ Enable the Project Zomboid Optimiser mod in a profile and KnoxWard adds its Java
 ## Security
 
 - KnoxWard checks the bundled ClamAV archive against the upstream SHA-256, installs it in its private data folder, and uses FreshClam to download malware definitions. First setup needs Internet access for them.
-- **Pause scans** stops the running scan and the queue. **Resume scans** carries on and keeps finished results. **Allow without antivirus** skips the scan for one exact version, after a warning.
+- Mods with only Lua and game files aren't scanned or copied, which keeps setup quick with a long mod list. A mod that contains any Java, program or script file is always checked. **Settings** can turn scanning on for every mod.
+- **Cancel scan** stops the running scan and keeps finished results. The rest are scanned next time. **Pause scans** stops the running scan and the queue. **Resume scans** carries on and keeps finished results. **Allow without antivirus** skips the scan for one exact version, after a warning.
 - Reading a mod's classes finds file access, networking, other programs, native code, environment variables and changes to game code, with the paths and addresses written into it. What a mod works out while running can't be found this way.
 - ZombieBuddy gets the list of allowed Java files and refuses every other one, including mods a server adds.
 - An allowed mod is not limited to what the report lists.

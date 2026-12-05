@@ -9,7 +9,7 @@ public enum ModKind { Game, ZombieBuddy, Agent, Library }
 
 public sealed record Mod(string Key, string Name, string Source, string ModId, string? WorkshopId,
     ModKind Kind, string[] Requires, string? MinBuild = null, string? MaxBuild = null,
-    string? MinBuddy = null, string? MaxBuddy = null)
+    string? MinBuddy = null, string? MaxBuddy = null, bool LuaOnly = false)
 {
     public bool Package => Kind is ModKind.Game or ModKind.ZombieBuddy;
     public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
@@ -25,6 +25,8 @@ public static class Discovery
     public const string OptimiserItem = "3787481250";
     public const string OptimiserId = "MPOptimizer";
     private const string OptimiserJar = "PZOptimEngine.jar";
+    private static readonly HashSet<string> CodeFiles = new([".jar", ".class", ".zip", ".7z", ".rar", ".exe", ".dll", ".so", ".dylib", ".jnilib",
+        ".bat", ".cmd", ".com", ".scr", ".msi", ".ps1", ".vbs", ".lnk", ".sh", ".command"], StringComparer.OrdinalIgnoreCase);
     public static readonly string UserZomboid = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Zomboid");
 
     public static DiscoveryResult Find(string? game = null, string? home = null, IReadOnlyList<string>? libraries = null)
@@ -93,7 +95,10 @@ public static class Discovery
             return null;
         var id = info["id"];
         var usesJava = files.Any(data => data.Any(pair => JarField(pair.Key) && pair.Value.Length != 0));
-        var requires = files.SelectMany(data => data.GetValueOrDefault("require", "").Split(','))
+        // The game reads the newest version folder's mod.info, or the common one if that has none. Older ones can name mods that were since replaced.
+        var read = VersionFolders(folder).Take(1).Append(Path.Combine(folder, "common"))
+            .Select(path => Path.Combine(path, "mod.info")).FirstOrDefault(File.Exists);
+        var requires = (read is null ? "" : ReadInfo(read).GetValueOrDefault("require", "")).Split(',')
             .Select(value => value.Trim().TrimStart('\\')).Where(value => value.Length != 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (usesJava && !id.Equals(BuddyId, StringComparison.OrdinalIgnoreCase))
             requires.Add(BuddyId);
@@ -101,8 +106,14 @@ public static class Discovery
         var key = workshopId is null ? $"local:{root}" : $"steam:{workshopId}:{id}";
         return new(key, info.GetValueOrDefault("name", id), root, id, workshopId,
             usesJava ? ModKind.ZombieBuddy : ModKind.Game, [.. requires], info.GetValueOrDefault("versionMin"),
-            info.GetValueOrDefault("versionMax"), info.GetValueOrDefault("ZBVersionMin"), info.GetValueOrDefault("ZBVersionMax"));
+            info.GetValueOrDefault("versionMax"), info.GetValueOrDefault("ZBVersionMin"), info.GetValueOrDefault("ZBVersionMax"),
+            !usesJava && HasNoCode(root));
     }
+
+    /// <summary>Goes by the files, since a mod can carry Java for another mod to load without saying so in its mod.info.</summary>
+    internal static bool HasNoCode(string folder) => new DirectoryInfo(folder)
+        .EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+        .All(item => !CodeFiles.Contains(item.Extension) && (item.Attributes & FileAttributes.ReparsePoint) == 0);
 
     public static Mod ReadJar(string path)
     {
@@ -121,10 +132,12 @@ public static class Discovery
     internal static bool IsOptimiserEngine(Mod mod) => mod.Kind == ModKind.Agent
         && Path.GetFileName(mod.Source).Equals(OptimiserJar, StringComparison.OrdinalIgnoreCase);
 
-    internal static IEnumerable<string> InfoFiles(string root) => Directories(root)
-        .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))
-        .OrderByDescending(path => Version.Parse(Path.GetFileName(path).Contains('.') ? Path.GetFileName(path) : "42.0"))
+    internal static IEnumerable<string> InfoFiles(string root) => VersionFolders(root)
         .Prepend(Path.Combine(root, "common")).Select(path => Path.Combine(path, "mod.info")).Where(File.Exists);
+
+    private static IEnumerable<string> VersionFolders(string root) => Directories(root)
+        .Where(path => Regex.IsMatch(Path.GetFileName(path), @"^42(?:\.\d+){0,2}$"))
+        .OrderByDescending(path => Version.Parse(Path.GetFileName(path).Contains('.') ? Path.GetFileName(path) : "42.0"));
 
     internal static Dictionary<string, string> ReadInfo(string path)
     {

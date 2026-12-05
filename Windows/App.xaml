@@ -126,7 +126,8 @@
         <Setter.Value>
           <ControlTemplate TargetType="TextBox">
             <Border x:Name="Input" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                    BorderThickness="1" CornerRadius="8">
+              <!-- TextBox passes its own padding on to this -->
               <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>

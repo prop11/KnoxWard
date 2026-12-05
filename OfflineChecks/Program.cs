@@ -159,6 +159,14 @@ try
     var refused = await library.Verify(profile, _ => { });
     Require(refused.Versions.Count == 2 && refused.Skipped.Single() is { Refused: true, Review: null } && refused.Skipped[0].Entry == example,
         "A mod the player refused was loaded, or stopped the others.");
+    var plain = library.State.Entries.Values.Single(entry => entry.Mod.ModId == "LibraryMod");
+    Require(refused.Versions.Single(version => version.Mod == plain.Mod).InPlace && plain.Current is null && !library.NeedsScan(plain), "A Lua mod was scanned.");
+    WriteJar(Path.Combine(local, "42", "hidden.jar"), "added later", "", "java/net/Socket");
+    Require((await library.Verify(profile, _ => { })).Skipped.Any(item => item.Entry == plain && item.Review is not null), "A Lua mod that gained Java loaded without asking.");
+    File.Delete(Path.Combine(local, "42", "hidden.jar"));
+    library.State.SkipLuaMods = false;
+    Require(!(await library.Verify(profile, _ => { })).Versions.Single(version => version.Mod.ModId == "LibraryMod").InPlace, "Scanning Lua mods could not be turned on.");
+    library.State.SkipLuaMods = true;
     library.Decide(runtime, runtimeVersion, approve: false);
     profile.Enabled[example.Mod.Key] = first.Digest;
     var orphaned = await library.Verify(profile, _ => { });
@@ -228,7 +236,10 @@ try
 
     CreateMod(Path.Combine(home, "mods", "MPOptimiserCopy"), "MPOptimizer", "");
     CreateMod(Path.Combine(home, "mods", "Orphan"), "Orphan", "require=NotInstalled\n");
+    Directory.CreateDirectory(Path.Combine(home, "mods", "Orphan", "common"));
+    File.WriteAllText(Path.Combine(home, "mods", "Orphan", "common", "mod.info"), "id=Orphan\nrequire=ReplacedLongAgo\n");
     library.Import(Discovery.Find(home: home, libraries: [steam]));
+    Require(library.MissingDependencies() is { Count: 1 } incomplete && incomplete.Single().Value is ["NotInstalled"], "Missing dependencies were not reported.");
     var everything = new Profile();
     var (added, leftOut) = library.EnableAll(everything, library.State.Entries.Values);
     Require(leftOut == 2 && added == library.State.Entries.Count - 2 && everything.Enabled.ContainsKey("steam:3787481250:MPOptimizer")

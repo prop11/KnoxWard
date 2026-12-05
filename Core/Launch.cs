@@ -147,8 +147,8 @@ public static partial class GameLaunch
                 throw new InvalidDataException($"Invalid Workshop ID for {mod.Name}.");
             var target = profile.Strict ? Path.Combine(cache, parent, Folder(mod))
                 : Path.Combine(cache, parent, Item(mod), "Contents", "mods", Folder(mod));
-            PackageFiles.Copy(library.Snapshot(revision), target);
-            if (PackageFiles.Digest(target) != revision.Digest)
+            PackageFiles.Copy(library.Files(revision), target);
+            if (!revision.InPlace && PackageFiles.Digest(target) != revision.Digest)
                 throw new InvalidDataException($"{mod.Name} changed while it was staged.");
             if (!profile.Strict && mod.WorkshopId is not null)
                 Disk.WriteText(Path.Combine(cache, parent, Item(mod), "workshop.txt"), $"version=1\nid={mod.WorkshopId}\n");

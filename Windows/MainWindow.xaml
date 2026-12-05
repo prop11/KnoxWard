@@ -130,7 +130,7 @@
           <DockPanel>
             <Border Background="{StaticResource Surface}" DockPanel.Dock="Top" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="8,7,7,9">
               <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="{Binding TypeColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"/><ColumnDefinition Width="118"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="{Binding TypeColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
                 <TextBlock Text="Mod" Style="{StaticResource Quiet}"/>
                 <TextBlock Grid.Column="1" Text="Type" Style="{StaticResource Quiet}"/>
                 <TextBlock Grid.Column="2" Text="Status" Style="{StaticResource Quiet}"/>
@@ -140,7 +140,7 @@
               <ListBox x:Name="Mods" SelectionChanged="ChangeMod" AutomationProperties.Name="Mods" Padding="0,3,0,0">
                 <ListBox.ItemTemplate><DataTemplate>
                   <Grid MinHeight="49">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{Binding TypeColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"/><ColumnDefinition Width="118"/></Grid.ColumnDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{Binding TypeColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
                     <CheckBox IsChecked="{Binding Marked, Mode=TwoWay}" Visibility="{Binding SelectionVisibility}" Margin="0,0,8,0" AutomationProperties.Name="Select mod"/>
                     <Grid Grid.Column="1" Margin="0,1,8,1">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -154,7 +154,10 @@
                     </Grid>
                     <TextBlock Grid.Column="2" Text="{Binding Type}" Style="{StaticResource Quiet}" VerticalAlignment="Center"/>
                     <Border Grid.Column="3" Background="{Binding StatusBackground}" CornerRadius="9" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE7BA;" Visibility="{Binding WarningVisibility}" Foreground="{Binding StatusBrush}" Style="{StaticResource IconText}" FontSize="11" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontWeight="SemiBold" FontSize="11.5"/>
+                      </StackPanel>
                     </Border>
                   </Grid>
                 </DataTemplate></ListBox.ItemTemplate>
@@ -175,6 +178,15 @@
               </StackPanel>
               <TextBlock x:Name="DetailsTitle" FontSize="22" FontWeight="Bold" TextWrapping="Wrap"/>
               <TextBlock x:Name="DetailsBody" Style="{StaticResource Quiet}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+              <Border x:Name="MissingCard" Background="{StaticResource AttentionSurface}" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                    <TextBlock Text="&#xE7BA;" Foreground="{StaticResource Attention}" Style="{StaticResource IconText}" FontSize="12" Margin="0,0,6,0"/>
+                    <TextBlock Text="Missing dependency" Foreground="{StaticResource Attention}" FontSize="12" FontWeight="Bold"/>
+                  </StackPanel>
+                  <TextBlock x:Name="MissingText" TextWrapping="Wrap" FontSize="12"/>
+                </StackPanel>
+              </Border>
               <Border x:Name="ReviewCard" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,13,0,0">
                 <StackPanel>
                   <TextBlock x:Name="ReviewTitle" Text="What this mod can do" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
@@ -199,10 +211,11 @@
         </Border>
       </Grid>
 
-      <Grid Grid.Row="4" Margin="1,10,0,0" MinHeight="18">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/></Grid.ColumnDefinitions>
+      <Grid Grid.Row="4" Margin="1,8,0,0" MinHeight="26">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="Status" Style="{StaticResource Quiet}" FontSize="12" VerticalAlignment="Center"/>
         <ProgressBar Grid.Column="1" x:Name="Busy" Height="4" VerticalAlignment="Center" Foreground="{StaticResource Accent}" IsIndeterminate="True" Visibility="Collapsed"/>
+        <Button Grid.Column="2" x:Name="CancelButton" Content="Cancel scan" Click="CancelScan" Padding="10,3" FontSize="12" Margin="10,0,0,0" Visibility="Collapsed"/>
       </Grid>
     </Grid>
   </Grid>

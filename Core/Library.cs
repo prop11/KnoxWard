@@ -107,7 +107,7 @@ internal static class Disk
 public enum VersionDecision { Pending, Approved, Denied }
 
 public sealed record Revision(Mod Mod, string Digest, DateTimeOffset CheckedAt, string Antivirus, Finding[] Findings,
-    VersionDecision Decision = VersionDecision.Pending, string? Scanner = null, bool AntivirusSkipped = false, int Report = 0);
+    VersionDecision Decision = VersionDecision.Pending, string? Scanner = null, bool AntivirusSkipped = false, int Report = 0, bool InPlace = false);
 
 /// <summary>A mod that won't load this time. Review is set when the player hasn't decided about this version yet.</summary>
 public sealed record SkippedMod(LibraryEntry Entry, string Reason, Revision? Review = null, bool Refused = false);
@@ -139,6 +139,7 @@ public sealed class LibraryState
     public string? SteamProfile { get; set; }
     public string? SelectedProfile { get; set; }
     public bool ScansPaused { get; set; }
+    public bool SkipLuaMods { get; set; } = true;
     public List<Profile> Profiles { get; init; } = [new()];
     public ConcurrentDictionary<string, LibraryEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -180,6 +181,13 @@ public sealed class Library(string root, IAntivirus scanner)
             throw new InvalidDataException("Invalid snapshot ID.");
         return Path.Combine(Packages(revision.Mod.Key), revision.Digest);
     }
+
+    /// <summary>Where to copy a mod from: the checked copy, or its own folder when it isn't checked.</summary>
+    internal string Files(Revision revision) => revision.InPlace ? revision.Mod.Source : Snapshot(revision);
+
+    /// <summary>A mod with no code in it loads straight from its own folder, unless the player or an earlier scan blocked it.</summary>
+    public bool SkipsScan(LibraryEntry entry) => State.SkipLuaMods && entry.Mod.LuaOnly && entry.Issue is null
+        && entry.Current?.Decision != VersionDecision.Denied;
 
     public Task<Revision> Refresh(LibraryEntry entry, Action<string> progress, CancellationToken cancellationToken = default, bool allowNewScan = true)
         => RefreshCore(entry, progress, cancellationToken, allowNewScan, null);
@@ -268,6 +276,34 @@ public sealed class Library(string root, IAntivirus scanner)
 
     public LibraryEntry? OptimiserEngine => State.Game is null ? null : State.Entries.GetValueOrDefault(Discovery.OptimiserKey(State.Game));
 
+    /// <summary>The mods that can't run, with the IDs of what isn't installed. Covers what their dependencies need too.</summary>
+    public IReadOnlyDictionary<string, string[]> MissingDependencies()
+    {
+        var installed = State.Entries.Values.Where(entry => entry.Mod.Package && !entry.Missing)
+            .ToLookup(entry => entry.Mod.ModId, entry => entry.Mod, StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in State.Entries.Values.Where(entry => !entry.Missing))
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var missing = new List<string>();
+            Follow(entry.Mod);
+            if (missing.Count != 0)
+                result[entry.Mod.Key] = [.. missing];
+
+            void Follow(Mod mod)
+            {
+                foreach (var id in mod.Requires.Where(seen.Add))
+                {
+                    if (installed[id].FirstOrDefault() is { } dependency)
+                        Follow(dependency);
+                    else
+                        missing.Add(id);
+                }
+            }
+        }
+        return result;
+    }
+
     /// <summary>
     /// Enables these mods, except second copies of a mod and mods that can't find what they need: either would stop the profile from launching.
     /// </summary>
@@ -276,7 +312,8 @@ public sealed class Library(string root, IAntivirus scanner)
         var ids = profile.Enabled.Keys.Select(key => State.Entries.GetValueOrDefault(key)?.Mod).OfType<Mod>()
             .Where(mod => mod.Package).Select(mod => mod.ModId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var wanted = entries.Where(entry => !profile.Enabled.ContainsKey(entry.Mod.Key)).ToArray();
-        var added = wanted.Where(entry => !entry.Missing).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
+        var missing = MissingDependencies();
+        var added = wanted.Where(entry => !entry.Missing && !missing.ContainsKey(entry.Mod.Key)).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
             .Where(entry => !entry.Mod.Package || ids.Add(entry.Mod.ModId)).Select(entry => entry.Mod.Key).ToArray();
         foreach (var key in added)
             profile.Enabled[key] = null;
@@ -369,6 +406,9 @@ public sealed class Library(string root, IAntivirus scanner)
 
     private async Task<Revision> Check(Profile profile, LibraryEntry entry, Action<string> progress, CancellationToken cancellationToken, bool allowNewScans)
     {
+        // An update can add code after the mods were listed
+        if (profile.Enabled.GetValueOrDefault(entry.Mod.Key) is null && SkipsScan(entry) && Discovery.HasNoCode(entry.Mod.Source))
+            return new(entry.Mod, new string('0', 64), DateTimeOffset.UtcNow, "Not scanned", [], VersionDecision.Approved, InPlace: true);
         if (profile.Enabled.GetValueOrDefault(entry.Mod.Key) is not { } pin)
             return await Refresh(entry, progress, cancellationToken, allowNewScans).ConfigureAwait(false);
         var revision = entry.Revisions.GetValueOrDefault(pin) ?? throw new InvalidDataException($"Pinned version is missing for {entry.Mod.Name}.");
@@ -436,7 +476,7 @@ public sealed class Library(string root, IAntivirus scanner)
             Save();
     }
 
-    public bool NeedsScan(LibraryEntry entry, bool retry = false) => !entry.Missing
+    public bool NeedsScan(LibraryEntry entry, bool retry = false) => !entry.Missing && !SkipsScan(entry)
         && (entry.Issue is not null ? retry : entry.Current is null || !HasCurrentResult(entry.Current));
 
     private bool HasCurrentResult(Revision revision) => revision.AntivirusSkipped || revision.Scanner == scanner.Name;
