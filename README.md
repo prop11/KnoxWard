@@ -40,7 +40,7 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 
 ### Updating, moving or removing KnoxWard
 
-- **Update:** close KnoxWard, delete the files in its folder and extract the new version there. Your profiles and saves are kept elsewhere.
+- **Update:** KnoxWard shows **Update to** in the sidebar when there is a newer version. Download it, close KnoxWard, delete the files in its folder and extract the new version there. Your profiles and saves are kept elsewhere.
 - **Move:** repeat step 4, because Steam still has the old location.
 - **Go back to the normal game:** clear the **Launch Options** box in Steam.
 
@@ -72,7 +72,7 @@ A mod can merge code into the game's own classes. What that code does counts as 
 
 ## Game settings
 
-Each launch brings in the settings of the normal game: graphics, display, sound, key bindings, controllers, mod options, sandbox presets and PZO's settings. A setting changed inside a profile stays until the same settings file changes in the normal game. Settings are never copied back, and other mods' files are not copied.
+Each launch brings in the settings of the normal game: graphics, display, sound, key bindings, controllers, mod options, sandbox presets and PZO's settings. A setting changed inside a profile stays until the same settings file changes in the normal game. What mods saved comes along too, such as presets, outfits and character builds. If you change one of those in a profile, the profile keeps its own from then on. Nothing is copied back.
 
 ## Project Zomboid Optimiser
 

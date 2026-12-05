@@ -31,6 +31,12 @@ try
         Click("Import mods");
         Run(window, profile, library, size);
     }
+    Require(!window.UpdateButton.IsVisible, "An update was offered when there is none.");
+    window.OfferUpdate(new("9.9.9", ""));
+    Click("Update KnoxWard");
+    Save(window.OwnedWindows.Single(), "update", show: false);
+    Answer("Later");
+    Save(window, "update-offered", show: false);
     var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("ping", "-n 60 127.0.0.1") : new ProcessStartInfo("sleep", "60");
     (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardOutput) = (false, true, true);
     using (var game = Process.Start(start)!)
@@ -51,9 +57,18 @@ try
         }
         Require(window.PlayLabel.Text == "Play", "The button still says the game is open.");
     }
+    // A 1366 x 768 laptop with Windows scaling at 125%
+    (window.Width, window.Height) = (1360, 821);
+    window.Fit(new(1093, 576));
+    Dispatcher.UIThread.RunJobs();
+    Require(window.Bounds.Width <= 1093 && window.Bounds.Height <= 540 && window.CanResize, "The window is bigger than the screen.");
+    Save(window, "laptop", show: false);
+    Require(window.Profiles.Bounds.Height > 40 && window.Mods.Bounds.Height > 150, "A small window leaves no room for the lists.");
+    (window.MinWidth, window.MinHeight, window.Width, window.Height) = (1034, 646, 1360, 821);
+    Dispatcher.UIThread.RunJobs();
     var saves = Enumerable.Range(1, 9).Select(day => new SaveGame($"2026-11-{30 - day:00}_18-08-05", "Sandbox", data, new DateTime(2026, 12, 5).AddDays(-day))).ToArray();
     Save(new SavesWindow(window, profile, saves), "saves");
-    Save(new SettingsWindow(window, library, profile), "settings");
+    Save(new SettingsWindow(window, library, profile, () => Task.FromResult<NewVersion?>(null)), "settings");
     Console.WriteLine("PASS window, filters, selection, enable all, missing dependencies, pause and dialogs");
 
     void Click(string name)

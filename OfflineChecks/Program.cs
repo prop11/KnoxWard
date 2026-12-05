@@ -107,6 +107,10 @@ try
     Require(ScanIssue.Explain(flagged + "Win.Trojan.Agent-1 FOUND") is var virus && virus.StartsWith("ClamAV reports Win.Trojan.Agent-1 in 42/Example.jar.", StringComparison.Ordinal)
         && !virus.Contains("No virus", StringComparison.Ordinal), "A detection was not reported clearly.");
 
+    NewVersion? Newer(string tag, string page = "https://github.com/prop11/KnoxWard/releases/tag/x") => Updates.Read($$"""{"tag_name":"{{tag}}","html_url":"{{page}}"}""", new Version(0, 9, 0, 0));
+    Require(Newer("v0.10.0")?.Version == "0.10.0" && Newer("v0.9.0") is null && Newer("v0.8.5") is null && Newer("nightly") is null
+        && Newer("v2.0.0", "https://example.com/") is null && Updates.Read("{}", new Version(1, 0)) is null, "Updates are not recognised correctly.");
+
     var antivirus = new FixtureAntivirus();
     var library = new Library(Path.Combine(root, "manager"), antivirus);
     var home = Path.Combine(root, "Zomboid");
@@ -187,6 +191,22 @@ try
     var plan = GameLaunch.Prepare(library, profile, launchable, home);
     var options = Path.Combine(plan.Cache, "options.ini");
     Require(File.ReadAllText(options) == "width=2560", "The game's settings did not reach the profile.");
+    var normalPresets = Path.Combine(home, "mod_storage", "hordes", "presets.txt");
+    var presets = Path.Combine(plan.Cache, "mod_storage", "hordes", "presets.txt");
+    Directory.CreateDirectory(Path.GetDirectoryName(normalPresets)!);
+    Directory.CreateDirectory(Path.GetDirectoryName(presets)!);
+    File.WriteAllText(normalPresets, "my presets");
+    File.WriteAllText(presets, "empty");
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(File.ReadAllText(presets) == "my presets" && File.ReadAllText(Path.Combine(library.ProfileFolder(profile), "replaced", "mod_storage", "hordes", "presets.txt")) == "empty",
+        "A mod's presets did not reach the profile.");
+    File.WriteAllText(normalPresets, "my newer presets");
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(File.ReadAllText(presets) == "my newer presets", "Newer presets were not brought over.");
+    File.WriteAllText(presets, "made here");
+    File.WriteAllText(normalPresets, "changed there too");
+    GameLaunch.Prepare(library, profile, launchable, home);
+    Require(File.ReadAllText(presets) == "made here", "Presets made in the profile were lost.");
     Require(!File.Exists(Path.Combine(plan.Cache, "Lua", "host.ini")), "A private file was shared with the sandbox.");
     File.WriteAllText(options, "width=1920");
     GameLaunch.Prepare(library, profile, launchable, home);

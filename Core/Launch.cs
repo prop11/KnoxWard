@@ -36,7 +36,7 @@ public static partial class GameLaunch
         var root = library.ProfileFolder(profile);
         var cache = Path.Combine(root, "game");
         ProfileSaves.Apply(library, profile, home);
-        GameSettings.Import(home ?? Discovery.UserZomboid, cache, Path.Combine(root, "imported-settings.json"));
+        GameSettings.Import(home ?? Discovery.UserZomboid, cache, Path.Combine(root, "imported-settings.json"), profile.Strict);
         var buddyFolder = Path.Combine(cache, "zombiebuddy");
         WriteBuddyRules(library, buddyFolder);
         if (revisions.Any(revision => Discovery.IsOptimiserEngine(revision.Mod)))

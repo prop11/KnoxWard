@@ -42,9 +42,35 @@ public partial class MainWindow : Window
         this.library = library;
         this.fixture = fixture;
         InitializeComponent();
-        SizeChanged += (_, args) => TypeColumnWidth = args.NewSize.Width < 1164 ? 0 : 111;
+        SizeChanged += (_, args) =>
+        {
+            TypeColumnWidth = args.NewSize.Width < 1164 ? 0 : 111;
+            // A short window needs the room for the mods
+            var low = args.NewSize.Height < 640;
+            Banner.Height = low ? 94 : 154;
+            BannerTop.IsVisible = !low;
+            Classes.Set("Low", low);
+            Logo.Margin = new Thickness(8, 0, 0, low ? 14 : 33);
+            BannerText.Margin = low ? new Thickness(25, 6, 23, 9) : new Thickness(25, 19, 23, 19);
+        };
+        if (Screens.Primary is { } primary)
+            Fit(primary.WorkingArea.Size.ToSize(primary.Scaling));
+        Opened += (_, _) =>
+        {
+            if (WindowState != WindowState.Normal || Screens.ScreenFromWindow(this) is not { } screen)
+                return;
+            Fit(screen.WorkingArea.Size.ToSize(screen.Scaling));
+            // The title bar has to be within reach
+            if (Position.Y < screen.WorkingArea.Y || Position.X < screen.WorkingArea.X)
+                Position = new PixelPoint(Math.Max(Position.X, screen.WorkingArea.X), Math.Max(Position.Y, screen.WorkingArea.Y));
+        };
         KeyDown += (_, args) =>
         {
+            if (args.Key == Key.F11)
+            {
+                WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+                args.Handled = true;
+            }
             if (args.Key == Key.F && args.KeyModifiers == KeyModifiers.Control)
             {
                 Search.Focus();
@@ -58,6 +84,7 @@ public partial class MainWindow : Window
         {
             if (fixture)
                 return;
+            _ = CheckForUpdate();
             await AskAboutSaves(Profile);
             await ScanLibrary();
         };
@@ -101,6 +128,15 @@ public partial class MainWindow : Window
         Profiles.SelectedItem = library.State.Profiles.FirstOrDefault(profile => profile.Id == library.State.SteamProfile);
         if (Profiles.SelectedItem is not null)
             PlayGame(this, new RoutedEventArgs());
+    }
+
+    /// <summary>Laptops and scaled displays can have less room than the usual size, and a window's edges and title bar must stay on the screen.</summary>
+    internal void Fit(Size screen)
+    {
+        const double edges = 18, titleBar = 42;
+        var (width, height) = (screen.Width - edges, screen.Height - titleBar);
+        (MinWidth, MinHeight) = (Math.Min(MinWidth, width), Math.Min(MinHeight, height));
+        (Width, Height) = (Math.Min(Width, width), Math.Min(Height, height));
     }
 
     private string SearchText => Search.Text?.Trim() ?? "";
@@ -705,12 +741,40 @@ public partial class MainWindow : Window
         OpenUri(folder);
     }
 
+    private static readonly Version Own = typeof(MainWindow).Assembly.GetName().Version!;
+    internal static string VersionText => Own.ToString(3);
+    private NewVersion? update;
+
+    // Being offline is no reason to bother anyone
+    private async Task CheckForUpdate()
+    {
+        try { OfferUpdate(await Updates.Check(Own)); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { }
+    }
+
+    internal void OfferUpdate(NewVersion? found)
+    {
+        update = found;
+        UpdateButton.IsVisible = found is not null;
+        UpdateLabel.Text = $"Update to {found?.Version}";
+    }
+
+    private async void ShowUpdate(object sender, RoutedEventArgs e)
+    {
+        if (update is { } found && await EditDialog.Confirm(this, $"KnoxWard {found.Version} is out", $"You have {VersionText}. "
+                + "The download page shows what's new. Close KnoxWard, delete the files in its folder, then extract the new version there. Your profiles and saves are kept.", "Open download page", no: "Later")
+            && !fixture)
+            OpenUri(found.Page);
+    }
+
     private async void ShowSettings(object sender, RoutedEventArgs e)
     {
         if (working)
             return;
-        var settings = new SettingsWindow(this, library, Profile);
+        var settings = new SettingsWindow(this, library, Profile, () => Updates.Check(Own));
         await settings.ShowDialog(this);
+        if (settings.Update is not null)
+            OfferUpdate(settings.Update);
         Refresh();
         if (settings.ChooseSaves)
             await ChooseSaves(Profile, ProfileSaves.Find());

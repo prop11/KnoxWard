@@ -18,6 +18,9 @@ jobs:
         run: |
           gh release download "${{ inputs.tag }}" -p '*Windows*.zip'
           Expand-Archive (Get-Item *.zip) KnoxWard
+          # A release that still has the old number would offer itself as an update forever
+          $number = (Get-Item KnoxWard\libs\KnoxWard.dll).VersionInfo.FileVersion
+          if ("$number" -notlike "$("${{ inputs.tag }}".TrimStart('v')).*") { throw "KnoxWard.dll says $number. Set Version in App.csproj." }
           cmd /c KnoxWard\KnoxWard.cmd
           $window = $null
           for ($i = 0; $i -lt 60 -and -not $window; $i++) {

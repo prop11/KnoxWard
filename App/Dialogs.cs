@@ -20,7 +20,7 @@ internal class EditDialog : Window
         Icon = owner.Icon;
         ShowInTaskbar = false;
         Width = 479;
-        MaxHeight = 620;
+        MaxHeight = Math.Clamp(owner.Bounds.Height, 420, 690);
         CanResize = false;
         SizeToContent = SizeToContent.Height;
         FontFamily = owner.FontFamily;
@@ -127,8 +127,9 @@ internal sealed class SettingsWindow : EditDialog
 {
     public bool ChooseSaves { get; private set; }
     public bool Rescan { get; private set; }
+    public NewVersion? Update { get; private set; }
 
-    internal SettingsWindow(Window owner, Library library, Profile profile)
+    internal SettingsWindow(Window owner, Library library, Profile profile, Func<Task<NewVersion?>> checkForUpdate)
         : base(owner, "Installation settings", "")
     {
         var game = new TextBlock { Text = library.State.Game ?? "No game installation detected", TextWrapping = TextWrapping.Wrap };
@@ -216,6 +217,22 @@ internal sealed class SettingsWindow : EditDialog
             steamStatus.Text = "Shortcut disabled. Remove the copied option in Steam to restore stock Play.";
         };
         Add(clear);
+        var version = new TextBlock { Text = $"KnoxWard {MainWindow.VersionText}", VerticalAlignment = VerticalAlignment.Center };
+        var check = new Button { Content = "Check for updates" };
+        check.Click += async (_, _) =>
+        {
+            check.IsEnabled = false;
+            version.Text = "Checking...";
+            try
+            {
+                Update = await checkForUpdate();
+                version.Text = Update is null ? $"KnoxWard {MainWindow.VersionText} is the latest version." : $"KnoxWard {Update.Version} is out. See the sidebar.";
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { version.Text = "GitHub could not be reached."; }
+            check.IsEnabled = true;
+        };
+        DockPanel.SetDock(check, Dock.Right);
+        Add(new DockPanel { Children = { check, version } });
         var close = new Button { Content = "Done", Classes = { "Primary" }, IsDefault = true };
         close.Click += (_, _) => Close();
         Add(close);

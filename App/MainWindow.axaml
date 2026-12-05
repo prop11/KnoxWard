@@ -1,5 +1,5 @@
 <Window x:Class="PzMods.Desktop.MainWindow" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:app="using:PzMods.Desktop" Title="KnoxWard" Icon="/Assets/KnoxWard.ico" Width="1360" Height="821" MinWidth="1034" MinHeight="646"
+        xmlns:app="using:PzMods.Desktop" Title="KnoxWard" Icon="/Assets/KnoxWard.ico" Width="1360" Height="821" MinWidth="1034" MinHeight="520"
         Background="{StaticResource Canvas}" Foreground="{StaticResource Ink}" FontFamily="{x:Static app:Fonts.Text}"
         FontSize="14" TextOptions.TextRenderingMode="Antialias" WindowStartupLocation="CenterScreen">
   <Grid Background="{StaticResource Canvas}">
@@ -7,7 +7,7 @@
     <Border Background="{StaticResource Rail}" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,1,0">
       <DockPanel Margin="13,23,13,15">
         <StackPanel DockPanel.Dock="Top">
-          <StackPanel Orientation="Horizontal" Margin="8,0,0,33">
+          <StackPanel x:Name="Logo" Orientation="Horizontal" Margin="8,0,0,33">
             <Border Width="37" Height="37" Background="{StaticResource Accent}" CornerRadius="10">
               <Path Width="19" Height="20" Stretch="Uniform" Stroke="#17230E" StrokeThickness="1.8" StrokeJoin="Round"
                     Data="M 10,0 L 19,4 L 18,12 Q 17,17 10,20 Q 3,17 2,12 L 1,4 Z M 7,5 L 7,14 M 7,10 L 13,5 M 7,10 L 13,14"/>
@@ -32,6 +32,9 @@
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
           <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="7,0,7,9"/>
+          <Button x:Name="UpdateButton" Click="ShowUpdate" Classes="Navigation" AutomationProperties.Name="Update KnoxWard" IsVisible="False">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Width="26" Classes="IconText" Foreground="{StaticResource Accent}"/><TextBlock x:Name="UpdateLabel" Foreground="{StaticResource Ink}"/></StackPanel>
+          </Button>
           <Button x:Name="OptimiserButton" Click="InstallOptimiser" Classes="Navigation" AutomationProperties.Name="Install PZO"
                   ToolTip.Tip="Project Zomboid Optimiser">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Classes="IconText" Foreground="{StaticResource Accent}"/><TextBlock Text="Install PZO"/></StackPanel>
@@ -59,7 +62,7 @@
 
     <Grid Grid.Column="1" Margin="25,21,25,12">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Border Height="154" CornerRadius="15" BorderBrush="#35465A" BorderThickness="1" Margin="0,0,0,20" ClipToBounds="True">
+      <Border x:Name="Banner" Height="154" CornerRadius="15" BorderBrush="#35465A" BorderThickness="1" Margin="0,0,0,20" ClipToBounds="True">
         <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#192737"/><GradientStop Color="#344862" Offset="1"/></LinearGradientBrush></Border.Background>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="5*"/></Grid.ColumnDefinitions>
@@ -71,10 +74,10 @@
             <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%"><GradientStop Color="#FA142132"/>
               <GradientStop Color="#EA142132" Offset=".26"/><GradientStop Color="#4218222F" Offset=".74"/><GradientStop Color="#69111A25" Offset="1"/></LinearGradientBrush></Border.Background>
           </Border>
-          <Grid Grid.ColumnSpan="2" Margin="25,19,23,19">
+          <Grid x:Name="BannerText" Grid.ColumnSpan="2" Margin="25,19,23,19">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="PROJECT ZOMBOID / BUILD 42" Foreground="#B8C9DA" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="BannerTop" Text="PROJECT ZOMBOID / BUILD 42" Foreground="#B8C9DA" FontSize="11" FontWeight="SemiBold"/>
               <TextBlock x:Name="ProfileName" FontSize="36" FontWeight="Bold" Margin="0,2,12,8"/>
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="&#xEA18;" Classes="IconText" Foreground="{StaticResource Accent}" FontSize="13" Margin="0,0,6,0"/>
