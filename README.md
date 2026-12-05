@@ -56,6 +56,12 @@ You can skip this step and press **Play** in KnoxWard instead. Steam has to be r
 
 KnoxWard asks about saves when it first opens and when you add a profile. Keep the profile's saves separate and copy in any you want, or share saves with the normal game. **Settings** can change it later, and a profile's own saves come back when you stop sharing.
 
+### Load order
+
+When two mods change the same thing, the one that loads later wins. In **Load order**, drag mods to where you want them, or use Alt+Up and Alt+Down. **Autosort** puts frameworks first, then maps and tiles, other mods, add-ons that change those, and translations last. It follows the rules mods set themselves and otherwise keeps your order. **Undo** takes back the last change.
+
+A mod always loads after the ones it needs. Your order also applies to saves the profile already has, without changing which mods they use. Saves shared with the normal game keep their own order.
+
 ## In the game
 
 KnoxWard adds its own entry to the main menu and the pause menu. It lists the Java mods in the game, the last thing each one used and a log of the files, network addresses, programs and native code it touched. The full log is `knoxward/access.log` in the profile's game folder.

@@ -20,6 +20,33 @@ jobs:
           status=0; timeout 20 xvfb-run -a out/KnoxWard || status=$?
           # Still running after 20 seconds is what we want
           test "$status" = 124
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 25 }
+      - name: A borderless window covers the KDE taskbar
+        run: |
+          sudo apt-get install -yq kwin-x11 x11-utils x11-apps imagemagick xterm
+          javac -d cls Guard/agent/knoxward/WindowState.java Guard/test/WindowStateCheck.java
+          cat > desktop.sh <<'EOF'
+          set -e
+          dbus-launch kwin_x11 --replace > kwin.log 2>&1 & sleep 6
+          # A window marked as a dock, like the taskbar
+          xterm -class Panel -geometry 200x4+0+700 -bg red & sleep 2
+          panel=$(xdotool search --class Panel | tail -1)
+          xprop -id $panel -f _NET_WM_WINDOW_TYPE 32a -set _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_DOCK
+          xdotool windowunmap $panel; sleep 1; xdotool windowmap $panel; sleep 1
+          xterm -class Game -geometry 220x70+0+0 -bg green & sleep 2
+          game=$(xdotool search --class Game | tail -1)
+          xdotool windowactivate $game; sleep 1
+          import -window root pictures/taskbar-before.png
+          java --enable-native-access=ALL-UNNAMED -cp cls knoxward.WindowStateCheck $game on; sleep 2
+          import -window root pictures/taskbar-after.png
+          xprop -id $game _NET_WM_STATE | tee state.txt
+          grep -q FULLSCREEN state.txt
+          java --enable-native-access=ALL-UNNAMED -cp cls knoxward.WindowStateCheck $game off; sleep 2
+          ! xprop -id $game _NET_WM_STATE | grep -q FULLSCREEN
+          EOF
+          sudo apt-get install -yq xdotool dbus-x11
+          xvfb-run -a -s '-screen 0 1280x800x24' bash desktop.sh || { cat kwin.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

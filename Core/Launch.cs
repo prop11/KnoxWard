@@ -45,6 +45,7 @@ public static partial class GameLaunch
         Disk.WriteText(Path.Combine(shared, "mods.txt"), string.Concat(revisions.SelectMany(revision =>
             library.JarHashes(revision).Select(hash => $"{hash}\t{revision.Mod.Name}\n"))));
 
+        File.Delete(CloseRequest(cache));
         RemoveOldCode(Path.Combine(root, "code"));
         var code = Path.Combine(root, "code", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(code);
@@ -95,6 +96,7 @@ public static partial class GameLaunch
         var maps = MapsBlock().Match(existing);
         var active = string.Concat(revisions.Where(revision => revision.Mod.Package).Select(revision => $"    mod = {revision.Mod.ModId},\n"));
         Disk.WriteText(defaultFile, $"VERSION = 1,\n\nmods\n{{\n{active}}}\n\nmaps\n{{{(maps.Success ? maps.Groups[1].Value : "\n")}}}\n");
+        LoadOrder.ApplyToSaves(profile, cache, revisions.Where(revision => revision.Mod.Package).Select(revision => revision.Mod.ModId));
         Disk.WriteText(Path.Combine(cache, "mods", "reset-mods-42_00.txt"), "KnoxWard configured the initial Build 42 mod list.\n");
 
         // PZO starts the game from its own main class and loads its agent from there, as in a normal install
@@ -114,6 +116,11 @@ public static partial class GameLaunch
         return new(installation, image, cache, code, Path.Combine(image, java), args, profile.Internet, profile.Id, profile.Strict);
     }
 
+    /// <summary>Asks the game to quit the way its own menu does, which saves first.</summary>
+    public static void RequestClose(LaunchPlan plan) => Disk.WriteText(CloseRequest(plan.Cache), "");
+
+    private static string CloseRequest(string cache) => Path.Combine(cache, "knoxward", "close");
+
     public static Process Start(LaunchPlan plan)
     {
         if (plan.Strict)
@@ -130,6 +137,9 @@ public static partial class GameLaunch
             // As in the game's own start script
             var native = new[] { "linux64", "natives", ".", Path.Combine("jre64", "lib") }.Select(name => Path.GetFullPath(Path.Combine(plan.Image, name)));
             info.Environment["LD_LIBRARY_PATH"] = string.Join(':', [.. native, .. Existing("LD_LIBRARY_PATH")]);
+            // On Wayland a borderless window can't cover the taskbar, so the game uses X11, which Wayland desktops also run
+            if (Existing("DISPLAY").Length != 0)
+                info.Environment["XDG_SESSION_TYPE"] = "x11";
             info.Environment["LD_PRELOAD"] = string.Join(':', [.. Existing("LD_PRELOAD"), "libjsig.so"]);
         }
         foreach (var name in new[] { "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS" })

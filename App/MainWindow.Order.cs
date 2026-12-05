@@ -1,0 +1,174 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace PzMods.Desktop;
+
+// The load order view: drag a mod to where it should load, or let Autosort do it
+public partial class MainWindow
+{
+    private bool ordering;
+    private (Profile Profile, List<string> Order)? undo;
+    private string? dragged;
+    private Point grabbed, pointer;
+    private bool dragging;
+    private readonly DispatcherTimer edgeScroll = new() { Interval = TimeSpan.FromMilliseconds(30) };
+
+    private void SetUpOrdering()
+    {
+        Mods.AddHandler(PointerPressedEvent, Grab, RoutingStrategies.Tunnel);
+        Mods.AddHandler(PointerMovedEvent, Drag, RoutingStrategies.Tunnel);
+        Mods.AddHandler(PointerReleasedEvent, Drop, RoutingStrategies.Tunnel);
+        Mods.PointerCaptureLost += (_, _) => EndDrag();
+        Mods.AddHandler(KeyDownEvent, OrderKey, RoutingStrategies.Tunnel);
+        edgeScroll.Tick += (_, _) => ScrollAtEdge();
+    }
+
+    private void ShowOrder(object? sender, RoutedEventArgs e)
+    {
+        importing = false;
+        ordering = true;
+        undo = null;
+        Refresh();
+    }
+
+    private void Autosort(object? sender, RoutedEventArgs e)
+    {
+        if (working)
+            return;
+        var former = Profile.Order.ToList();
+        var moved = LoadOrder.Sort(library, Profile);
+        if (moved)
+            undo = (Profile, former);
+        Refresh();
+        Status.Text = moved ? "Sorted. Frameworks load first, add-ons after the mods they change, and translations last." : "The load order is already sorted.";
+    }
+
+    private void UndoOrder(object? sender, RoutedEventArgs e)
+    {
+        if (working || undo is not { } last)
+            return;
+        last.Profile.Order = last.Order;
+        library.Save();
+        undo = null;
+        RefreshInPlace();
+        Status.Text = "Put back the previous load order.";
+    }
+
+    private void MoveMod(string key, string? before)
+    {
+        if (working)
+            return;
+        var former = Profile.Order.ToList();
+        var start = LoadOrder.Current(library, Profile).Select(entry => entry.Mod.Key).ToArray();
+        var asPlaced = LoadOrder.Move(library, Profile, key, before);
+        if (!start.SequenceEqual(LoadOrder.Current(library, Profile).Select(entry => entry.Mod.Key)))
+            undo = (Profile, former);
+        RefreshInPlace(key);
+        Status.Text = asPlaced ? "" : "Adjusted so that mods load after the ones they need.";
+    }
+
+    // Replacing the rows would jump back to the top of the list
+    private void RefreshInPlace(string? keep = null)
+    {
+        var offset = Mods.Scroll?.Offset ?? default;
+        Refresh(keep);
+        Mods.UpdateLayout();
+        if (Mods.Scroll is { } scroll)
+            scroll.Offset = offset;
+    }
+
+    private void Grab(object? sender, PointerPressedEventArgs e)
+    {
+        if (!ordering || working || !e.GetCurrentPoint(Mods).Properties.IsLeftButtonPressed
+            || (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is not ModRow row)
+            return;
+        dragged = row.Entry.Mod.Key;
+        grabbed = e.GetPosition(Mods);
+    }
+
+    private void Drag(object? sender, PointerEventArgs e)
+    {
+        if (dragged is null)
+            return;
+        pointer = e.GetPosition(Mods);
+        if (!dragging)
+        {
+            if (Math.Abs(pointer.Y - grabbed.Y) < 6)
+                return;
+            dragging = true;
+            Mods.SelectedItem = Mods.Items.OfType<ModRow>().FirstOrDefault(row => row.Entry.Mod.Key == dragged);
+            e.Pointer.Capture(Mods);
+            edgeScroll.Start();
+        }
+        DropLine.Margin = new Thickness(6, Target().Line - 1, 14, 0);
+        DropLine.IsVisible = true;
+        e.Handled = true;
+    }
+
+    private void Drop(object? sender, PointerReleasedEventArgs e)
+    {
+        var key = dragged;
+        var moved = dragging;
+        var before = moved ? Target().Before : null;
+        EndDrag();
+        e.Pointer.Capture(null);
+        if (!moved || key is null)
+            return;
+        e.Handled = true;
+        MoveMod(key, before);
+    }
+
+    private void EndDrag()
+    {
+        dragged = null;
+        dragging = DropLine.IsVisible = false;
+        edgeScroll.Stop();
+    }
+
+    /// <summary>The mod the dragged one would go in front of, and where to draw the line. None means the end of the list.</summary>
+    private (string? Before, double Line) Target()
+    {
+        var line = 0.0;
+        foreach (var (item, top) in Mods.GetRealizedContainers().Select(item => (item, top: item.TranslatePoint(default, Mods)?.Y ?? 0)).OrderBy(pair => pair.top))
+        {
+            if (pointer.Y < top + item.Bounds.Height / 2)
+                return ((item.DataContext as ModRow)?.Entry.Mod.Key, Math.Max(top, 1));
+            line = top + item.Bounds.Height;
+        }
+        // Below the last row of a search result is still above the mods it hides
+        var last = Mods.Items.OfType<ModRow>().LastOrDefault()?.Entry.Mod.Key;
+        var after = LoadOrder.Current(library, Profile).Select(entry => entry.Mod.Key).SkipWhile(key => key != last).Skip(1).FirstOrDefault(key => key != dragged);
+        return (after, Math.Min(line, Mods.Bounds.Height - 1));
+    }
+
+    private void ScrollAtEdge()
+    {
+        const double edge = 34, step = 16;
+        var by = pointer.Y < edge ? -step : pointer.Y > Mods.Bounds.Height - edge ? step : 0;
+        if (by == 0 || Mods.Scroll is not { } scroll)
+            return;
+        scroll.Offset = scroll.Offset.WithY(Math.Clamp(scroll.Offset.Y + by, 0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
+        Mods.UpdateLayout();
+        DropLine.Margin = new Thickness(6, Target().Line - 1, 14, 0);
+    }
+
+    private void OrderKey(object? sender, KeyEventArgs e)
+    {
+        if (dragging && e.Key == Key.Escape)
+            EndDrag();
+        else if (ordering && e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Up or Key.Down && Current is { } entry)
+        {
+            var order = LoadOrder.Current(library, Profile).Select(item => item.Mod.Key).ToList();
+            var place = order.IndexOf(entry.Mod.Key) + (e.Key == Key.Up ? -1 : 2);
+            if (place >= 0 && place <= order.Count)
+                MoveMod(entry.Mod.Key, place == order.Count ? null : order[place]);
+        }
+        else
+            return;
+        e.Handled = true;
+    }
+}

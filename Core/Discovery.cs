@@ -9,7 +9,8 @@ public enum ModKind { Game, ZombieBuddy, Agent, Library }
 
 public sealed record Mod(string Key, string Name, string Source, string ModId, string? WorkshopId,
     ModKind Kind, string[] Requires, string? MinBuild = null, string? MaxBuild = null,
-    string? MinBuddy = null, string? MaxBuddy = null, bool LuaOnly = false)
+    string? MinBuddy = null, string? MaxBuddy = null, bool LuaOnly = false,
+    string[]? LoadAfter = null, string[]? LoadBefore = null, ModRole Role = ModRole.Other)
 {
     public bool Package => Kind is ModKind.Game or ModKind.ZombieBuddy;
     public string Origin => WorkshopId is null ? "Local files" : "Steam Workshop";
@@ -98,8 +99,8 @@ public static class Discovery
         // The game reads the newest version folder's mod.info, or the common one if that has none. Older ones can name mods that were since replaced.
         var read = VersionFolders(folder).Take(1).Append(Path.Combine(folder, "common"))
             .Select(path => Path.Combine(path, "mod.info")).FirstOrDefault(File.Exists);
-        var requires = (read is null ? "" : ReadInfo(read).GetValueOrDefault("require", "")).Split(',')
-            .Select(value => value.Trim().TrimStart('\\')).Where(value => value.Length != 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rules = read is null ? [] : ReadInfo(read);
+        var requires = List("require").ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (usesJava && !id.Equals(BuddyId, StringComparison.OrdinalIgnoreCase))
             requires.Add(BuddyId);
         var root = Path.GetFullPath(folder);
@@ -107,13 +108,28 @@ public static class Discovery
         return new(key, info.GetValueOrDefault("name", id), root, id, workshopId,
             usesJava ? ModKind.ZombieBuddy : ModKind.Game, [.. requires], info.GetValueOrDefault("versionMin"),
             info.GetValueOrDefault("versionMax"), info.GetValueOrDefault("ZBVersionMin"), info.GetValueOrDefault("ZBVersionMax"),
-            !usesJava && HasNoCode(root));
+            !usesJava && HasNoCode(root), List("loadModAfter"), List("loadModBefore"), Role(root, rules));
+
+        string[] List(string name) => [.. rules.GetValueOrDefault(name, "").Split(',').Select(value => value.Trim().TrimStart('\\')).Where(value => value.Length != 0)];
     }
 
     /// <summary>Goes by the files, since a mod can carry Java for another mod to load without saying so in its mod.info.</summary>
     internal static bool HasNoCode(string folder) => new DirectoryInfo(folder)
         .EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
         .All(item => !CodeFiles.Contains(item.Extension) && (item.Attributes & FileAttributes.ReparsePoint) == 0);
+
+    private static ModRole Role(string root, Dictionary<string, string> rules)
+    {
+        var media = Directories(root).Select(folder => Path.Combine(folder, "media")).Where(Directory.Exists).ToArray();
+        if (rules.ContainsKey("tiledef") || media.Any(folder => Directories(Path.Combine(folder, "maps")).Any()))
+            return ModRole.World;
+        // Nothing but media/lua/shared/Translate, which is also how the game recognises one
+        return media.Length != 0 && media.All(folder => Only(folder, "lua") && Only(Path.Combine(folder, "lua"), "shared") && Only(Path.Combine(folder, "lua", "shared"), "Translate"))
+            ? ModRole.Translation : ModRole.Other;
+
+        static bool Only(string folder, string name) => Directory.EnumerateFileSystemEntries(folder).ToArray() is [var single]
+            && Path.GetFileName(single).Equals(name, StringComparison.OrdinalIgnoreCase);
+    }
 
     public static Mod ReadJar(string path)
     {

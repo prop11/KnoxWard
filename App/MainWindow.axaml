@@ -17,8 +17,11 @@
           <Button x:Name="LibraryView" Click="ShowLibrary" Classes="Navigation" Margin="0,0,0,4" AutomationProperties.Name="Library">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8F1;" Width="26" Classes="IconText"/><TextBlock Text="Library"/></StackPanel>
           </Button>
-          <Button x:Name="ImportView" Click="ShowImport" Classes="Navigation" Margin="0,0,0,17" AutomationProperties.Name="Import mods">
+          <Button x:Name="ImportView" Click="ShowImport" Classes="Navigation" Margin="0,0,0,4" AutomationProperties.Name="Import mods">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE896;" Width="26" Classes="IconText"/><TextBlock Text="Import mods"/></StackPanel>
+          </Button>
+          <Button x:Name="OrderView" Click="ShowOrder" Classes="Navigation" Margin="0,0,0,17" AutomationProperties.Name="Load order">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8CB;" Width="26" Classes="IconText"/><TextBlock Text="Load order"/></StackPanel>
           </Button>
           <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="7,0,7,15"/>
           <DockPanel Margin="8,0,4,5">
@@ -80,7 +83,7 @@
             </StackPanel>
             <Button Grid.Column="1" x:Name="Play" Classes="Primary" VerticalAlignment="Bottom" Padding="15,11"
                     Click="PlayGame" AutomationProperties.Name="Play">
-              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" Classes="IconText" FontSize="13" Margin="0,0,8,0"/><TextBlock Text="Play" FontWeight="Bold"/></StackPanel>
+              <StackPanel Orientation="Horizontal"><TextBlock x:Name="PlayIcon" Text="&#xE768;" Classes="IconText" FontSize="13" Margin="0,0,8,0"/><TextBlock x:Name="PlayLabel" Text="Play" FontWeight="Bold"/></StackPanel>
             </Button>
           </Grid>
         </Grid>
@@ -117,6 +120,10 @@
           <Button Content="Enable all" Click="EnableShown" ToolTip.Tip="Enable every mod in this list" Margin="9,0,6,0"/>
           <Button Content="Disable all" Click="DisableShown" ToolTip.Tip="Disable every mod in this list"/>
         </StackPanel>
+        <StackPanel x:Name="OrderActions" Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="UndoButton" Content="Undo" Click="UndoOrder" Margin="0,0,7,0"/>
+          <Button Content="Autosort" Click="Autosort" Classes="Primary"/>
+        </StackPanel>
         <StackPanel x:Name="ImportActions" Grid.Column="1" Orientation="Horizontal">
           <Button Content="Select all" Click="SelectAll" Margin="0,0,6,0"/>
           <Button Content="Clear" Click="ClearSelection" Classes="TextButton" Margin="0,0,7,0"/>
@@ -141,6 +148,10 @@
                 <ListBox.ItemTemplate><DataTemplate>
                   <Grid MinHeight="49">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="152"/></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" IsVisible="{Binding Movable}" Margin="0,0,10,0">
+                      <TextBlock Text="&#xE76F;" Classes="IconText" FontSize="13" Foreground="{StaticResource Muted}"/>
+                      <TextBlock Text="{Binding Position}" Classes="Quiet" Width="31" TextAlignment="Right" VerticalAlignment="Center"/>
+                    </StackPanel>
                     <CheckBox IsChecked="{Binding Marked, Mode=TwoWay}" IsVisible="{Binding Selectable}" Margin="0,0,8,0" AutomationProperties.Name="Select mod"/>
                     <Grid Grid.Column="1" Margin="0,1,8,1">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -162,6 +173,7 @@
                   </Grid>
                 </DataTemplate></ListBox.ItemTemplate>
               </ListBox>
+              <Border x:Name="DropLine" Height="3" CornerRadius="1.5" Background="{StaticResource Accent}" VerticalAlignment="Top" IsHitTestVisible="False" IsVisible="False"/>
               <TextBlock x:Name="EmptyLibrary" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="Quiet"/>
             </Grid>
           </DockPanel>

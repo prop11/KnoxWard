@@ -133,6 +133,8 @@ public sealed class Profile
     public bool? ShareSaves { get; set; }
     public bool Internet { get; set; }
     public Dictionary<string, string?> Enabled { get; init; } = [];
+    /// <summary>The player's load order. Empty until they change it.</summary>
+    public List<string> Order { get; set; } = [];
 }
 
 public sealed class LibraryState
@@ -336,7 +338,7 @@ public sealed class Library(string root, IAntivirus scanner)
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var byId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in only ?? profile.Enabled.Keys)
+        foreach (var key in only ?? LoadOrder.Current(this, profile).Select(entry => entry.Mod.Key).Concat(profile.Enabled.Keys).Distinct())
             Add(State.Entries.GetValueOrDefault(key) ?? throw new InvalidDataException($"A profile entry is missing: {key}"));
         return ordered;
 

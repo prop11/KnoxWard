@@ -31,6 +31,9 @@ public partial class MainWindow : Window
     private bool resumeRequested;
     private bool steamPending;
     private Process? running;
+    private LaunchPlan? playing;
+    private DateTime? askedToClose;
+    private bool Open => running is { HasExited: false };
     private LibraryEntry? Current => (Mods.SelectedItem as ModRow)?.Entry;
     private Profile Profile => (Profiles.SelectedItem as Profile) ?? library.State.Profiles[0];
 
@@ -49,6 +52,7 @@ public partial class MainWindow : Window
                 args.Handled = true;
             }
         };
+        SetUpOrdering();
         RefreshProfiles(library.State.SelectedProfile);
         Loaded += async (_, _) =>
         {
@@ -66,7 +70,7 @@ public partial class MainWindow : Window
                 CancelButton.IsEnabled = false;
                 Status.Text = "Closing...";
             }
-            else if (running is { HasExited: false })
+            else if (Open)
             {
                 args.Cancel = true;
                 WindowState = WindowState.Minimized;
@@ -89,6 +93,11 @@ public partial class MainWindow : Window
     private void RunSteamRequest()
     {
         steamPending = false;
+        if (Open)
+        {
+            Status.Text = "The game is already open.";
+            return;
+        }
         Profiles.SelectedItem = library.State.Profiles.FirstOrDefault(profile => profile.Id == library.State.SteamProfile);
         if (Profiles.SelectedItem is not null)
             PlayGame(this, new RoutedEventArgs());
@@ -122,12 +131,13 @@ public partial class MainWindow : Window
 
     private void ShowLibrary(object sender, RoutedEventArgs e)
     {
-        importing = false;
+        importing = ordering = false;
         Refresh();
     }
 
     private void ShowImport(object sender, RoutedEventArgs e)
     {
+        ordering = false;
         importing = true;
         Refresh();
     }
@@ -182,8 +192,9 @@ public partial class MainWindow : Window
         missing = library.MissingDependencies();
         var search = SearchText;
         Placeholder.IsVisible = search.Length == 0;
-        var view = library.State.Entries.Values.Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
-            .Where(entry => importing || filter switch
+        var order = ordering ? LoadOrder.Current(library, Profile) : [];
+        var view = (ordering ? (IEnumerable<LibraryEntry>)order : library.State.Entries.Values).Where(entry => !importing || !Profile.Enabled.ContainsKey(entry.Mod.Key))
+            .Where(entry => importing || ordering || filter switch
             {
                 LibraryFilter.Java => entry.Mod.Kind != ModKind.Game,
                 LibraryFilter.Lua => entry.Mod.Kind == ModKind.Game,
@@ -194,22 +205,31 @@ public partial class MainWindow : Window
                 || (entry.Mod.WorkshopId?.Contains(search, StringComparison.Ordinal) ?? false)
                 || entry.Mod.ModId.Contains(search, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(entry => Profile.Enabled.ContainsKey(entry.Mod.Key))
-            .ThenBy(entry => entry.Mod.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => ordering ? "" : entry.Mod.Name, StringComparer.OrdinalIgnoreCase)
             .Select(entry => new ModRow(this, entry)).ToArray();
+        if (ordering)
+        {
+            var places = order.Select((entry, place) => (entry.Mod.Key, place)).ToDictionary(item => item.Key, item => item.place + 1);
+            foreach (var row in view)
+                row.Position = places[row.Entry.Mod.Key];
+        }
         Mods.ItemsSource = view;
         if (keep is not null)
             Mods.SelectedItem = view.FirstOrDefault(row => row.Entry.Mod.Key == keep);
         ProfileName.Text = Profile.Name;
         SandboxPolicy.Text = !Profile.Strict ? "Steam on  /  only Java mods you allow are loaded"
             : Profile.Internet ? "Strict sandbox  /  outbound Internet allowed" : "Strict sandbox  /  network blocked";
-        Heading.Text = importing ? "Import mods" : "Mod library";
-        Summary.Text = importing ? $"{view.Length} available  /  {selected.Count} selected" : $"{view.Length} shown  /  {Profile.Enabled.Count} enabled";
+        Heading.Text = importing ? "Import mods" : ordering ? "Load order" : "Mod library";
+        Summary.Text = ordering ? $"{order.Count} mods  /  drag to change the order" : importing ? $"{view.Length} available  /  {selected.Count} selected" : $"{view.Length} shown  /  {Profile.Enabled.Count} enabled";
         ImportActions.IsVisible = JarButton.IsVisible = importing;
-        LibraryFilters.IsVisible = !importing;
+        LibraryFilters.IsVisible = !importing && !ordering;
+        OrderActions.IsVisible = ordering;
+        UndoButton.IsVisible = undo?.Profile == Profile;
         BulkButton.IsEnabled = selected.Count != 0;
         RenderPause();
         OptimiserButton.IsVisible = fixture || (library.State.Game is { } game && (!Discovery.HasOptimiserEngine(game) || library.Optimiser is null));
-        LibraryView.Tag = importing ? null : "Active";
+        LibraryView.Tag = importing || ordering ? null : "Active";
+        OrderView.Tag = ordering ? "Active" : null;
         ImportView.Tag = importing ? "Active" : null;
         AllMods.Tag = filter == LibraryFilter.All ? "Active" : null;
         JavaMods.Tag = filter == LibraryFilter.Java ? "Active" : null;
@@ -218,7 +238,7 @@ public partial class MainWindow : Window
         var needsReview = library.State.Entries.Values.Count(NeedsReview);
         ReviewMods.Content = needsReview == 0 ? "Needs review" : $"Needs review ({needsReview})";
         EmptyLibrary.IsVisible = view.Length == 0;
-        EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : importing ? "No mods to import" : "No mods in this view";
+        EmptyLibrary.Text = search.Length != 0 ? "No mods match this search" : importing ? "No mods to import" : ordering ? "Enable some mods first" : "No mods in this view";
         RenderDetails();
     }
 
@@ -324,7 +344,7 @@ public partial class MainWindow : Window
             return;
         var chosen = selected.Select(key => library.State.Entries[key]).ToArray();
         selected.Clear();
-        importing = false;
+        importing = ordering = false;
         Enable(chosen);
     }
 
@@ -430,7 +450,7 @@ public partial class MainWindow : Window
         }
         Profile.Enabled.TryAdd(entry.Mod.Key, null);
         library.Save();
-        importing = false;
+        importing = ordering = false;
         Search.Clear();
         Refresh(entry.Mod.Key);
         Status.Text = "ZombieBuddy added. It needs your permission before it loads.";
@@ -629,7 +649,7 @@ public partial class MainWindow : Window
     {
         if (working)
             return;
-        if (running is { HasExited: false })
+        if (Open)
         {
             Status.Text = "Close the game before changing its saves.";
             return;
@@ -700,7 +720,14 @@ public partial class MainWindow : Window
 
     private async void PlayGame(object sender, RoutedEventArgs e)
     {
-        if (fixture || working || running is { HasExited: false })
+        if (working)
+            return;
+        if (Open)
+        {
+            await CloseGame();
+            return;
+        }
+        if (fixture)
             return;
         var profile = Profile;
         await AskAboutSaves(profile);
@@ -726,10 +753,52 @@ public partial class MainWindow : Window
             var plan = GameLaunch.Prepare(library, profile, choice.Versions);
             GameLaunch.StageGame(plan, progress);
             token.ThrowIfCancellationRequested();
-            running?.Dispose();
-            running = GameLaunch.Start(plan);
+            var game = GameLaunch.Start(plan);
+            await Dispatcher.UIThread.InvokeAsync(() => Watch(game, plan));
             return $"{profile.Name} is running" + (choice.Skipped.Count == 0 ? "." : $" without {string.Join(", ", choice.Skipped.Select(item => item.Entry.Mod.Name))}.");
         }, canScan: true);
+    }
+
+    internal void Watch(Process game, LaunchPlan? plan)
+    {
+        running?.Dispose();
+        running = game;
+        playing = plan;
+        askedToClose = null;
+        game.EnableRaisingEvents = true;
+        game.Exited += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (running != game)
+                return;
+            RenderPlay();
+            Status.Text = "The game has closed.";
+        });
+        RenderPlay();
+    }
+
+    private void RenderPlay()
+    {
+        PlayLabel.Text = Open ? "Close game" : "Play";
+        PlayIcon.Text = Open ? "\uE711" : "\uE768";
+    }
+
+    private async Task CloseGame()
+    {
+        // Saving a big world takes a while, so only offer this when it has had time
+        if (askedToClose < DateTime.UtcNow.AddSeconds(-30))
+        {
+            if (await EditDialog.Confirm(this, "The game is still open", "It may still be saving. If it has stopped responding you can force it to close, but anything since the last save is lost.",
+                    "Force close", confirmByDefault: false, no: "Keep waiting") && Open)
+                running!.Kill(entireProcessTree: true);
+            return;
+        }
+        if (askedToClose is null && !await EditDialog.Confirm(this, "Close the game?", "It saves first, as when you quit from its own menu.", "Close game"))
+            return;
+        if (!Open || playing is null)
+            return;
+        askedToClose ??= DateTime.UtcNow;
+        GameLaunch.RequestClose(playing);
+        Status.Text = "Saving and closing the game...";
     }
 
     private async Task Work(Func<Action<string>, CancellationToken, Task<string>> operation, bool canScan = false, string job = "scan")
@@ -796,6 +865,8 @@ public partial class MainWindow : Window
         public string Origin => Entry.Mod.Origin + (Entry.Mod.WorkshopId is null ? "" : $"  #{Entry.Mod.WorkshopId}");
         public string Type => Entry.Mod.Kind switch { ModKind.Game => "Game mod", ModKind.Agent => "Java agent", ModKind.Library => "Java library", _ => "ZombieBuddy" };
         public bool Selectable => window.importing;
+        public bool Movable => window.ordering;
+        public int Position { get; set; }
         public string KindGlyph => Entry.Mod.Kind switch { ModKind.Game => "\uE7FC", ModKind.Agent => "\uE945", ModKind.Library => "\uE8F1", _ => "\uE7B8" };
         public IBrush KindColor => Resource(Entry.Mod.Kind switch { ModKind.Game => "Positive", ModKind.Agent => "Lavender", _ => "Blue" });
         public IBrush KindBackground => Resource(Entry.Mod.Kind switch { ModKind.Game => "PositiveSurface", ModKind.Agent => "LavenderSurface", _ => "BlueSurface" });

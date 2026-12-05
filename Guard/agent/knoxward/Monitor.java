@@ -227,6 +227,10 @@ final class Monitor {
         }
     }
 
+    static Path folder() {
+        return folder;
+    }
+
     static String logFile() {
         return folder.resolve("access.log").toString();
     }

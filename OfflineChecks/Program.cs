@@ -284,6 +284,29 @@ try
         Directory.Delete(Path.Combine(home, "mods", copy), true);
     library.Import(Discovery.Find(home: home, libraries: [steam]));
 
+    foreach (var (id, info) in new[] { ("Words", ""), ("Addon", "require=\\Vehicles\n"), ("Vehicles", "require=Toolkit\nloadModAfter=\\Early\n"), ("Early", ""), ("Town", ""),
+        ("Toolkit", ""), ("First", "loadModBefore=Toolkit\n") })
+        CreateMod(Path.Combine(home, "mods", "sort" + id), id, info);
+    Directory.CreateDirectory(Path.Combine(home, "mods", "sortTown", "42", "media", "maps", "Town"));
+    Directory.CreateDirectory(Path.Combine(home, "mods", "sortWords", "42", "media", "lua", "shared", "Translate", "FR"));
+    library.Import(Discovery.Find(home: home, libraries: [steam]));
+    var sorting = new Profile { ShareSaves = false };
+    library.EnableAll(sorting, library.State.Entries.Values.Where(entry => entry.Mod.Source.Contains("sort", StringComparison.Ordinal)));
+    string Order() => string.Join(' ', LoadOrder.Current(library, sorting).Select(entry => entry.Mod.ModId));
+    string Key(string id) => library.State.Entries.Values.Single(entry => entry.Mod.ModId == id).Mod.Key;
+    Require(LoadOrder.Sort(library, sorting) && !LoadOrder.Sort(library, sorting), "Sorting was not stable.");
+    var sorted = Order().Split(' ').ToList();
+    Require(sorted.IndexOf("First") < sorted.IndexOf("Toolkit") && sorted.IndexOf("Early") < sorted.IndexOf("Vehicles") && sorted.IndexOf("Toolkit") < sorted.IndexOf("Vehicles")
+        && sorted.IndexOf("Town") < sorted.IndexOf("Addon") && sorted.IndexOf("Vehicles") < sorted.IndexOf("Addon") && sorted[^1] == "Words", "Autosort gave a poor order: " + Order());
+    Require(LoadOrder.Move(library, sorting, Key("Town"), null) && Order().EndsWith("Words Town", StringComparison.Ordinal), "A mod could not be moved to the end.");
+    Require(!LoadOrder.Move(library, sorting, Key("Addon"), Key(sorted[0])) && Order().StartsWith("Toolkit Vehicles Addon", StringComparison.Ordinal), "What a mod needs did not move with it: " + Order());
+    Require(string.Join(' ', library.Resolve(sorting).Select(entry => entry.Mod.ModId)) == Order(), "Mods don't launch in their load order.");
+    var ownSave = Path.Combine(library.ProfileFolder(sorting), "game", "Saves", "Sandbox", "World", "mods.txt");
+    Directory.CreateDirectory(Path.GetDirectoryName(ownSave)!);
+    File.WriteAllText(ownSave, "VERSION = 1,\n\nmods\n{\n    mod = Town,\n    mod = NotInKnoxWard,\n    mod = Toolkit,\n}\n\nmaps\n{\n}\n");
+    GameLaunch.Prepare(library, sorting, (await library.Verify(sorting, _ => { })).Versions, home);
+    Require(File.ReadAllText(ownSave).Contains("mod = Toolkit,\n    mod = NotInKnoxWard,\n    mod = Town,\n}", StringComparison.Ordinal), "The order did not reach an existing save, or changed its mods.");
+
     antivirus.Block = true;
     WriteJar(modJar, "bad update", "");
     await ExpectAsync<InvalidDataException>(() => library.Refresh(example, _ => { }));

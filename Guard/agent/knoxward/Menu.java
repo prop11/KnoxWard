@@ -16,6 +16,8 @@ public final class Menu {
         try {
             KahluaTable env = LuaManager.env;
             if (env == null || env.rawget("MainScreen") == null) return;
+            Close.watch(Monitor.folder());
+            Borderless.watch();
             env.rawset("KnoxWardApi", api());
             String source;
             try (var in = Menu.class.getResourceAsStream("menu.lua")) {

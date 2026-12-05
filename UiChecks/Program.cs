@@ -2,12 +2,14 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PzMods;
 using PzMods.Desktop;
+using System.Diagnostics;
 
 // Runs the window without a screen: nothing opens, and no game or scanner can start.
 // Give a folder to also save what each view looks like.
@@ -21,12 +23,33 @@ try
     var window = new MainWindow(library, fixture: true);
     window.Show();
     var profile = library.State.Profiles[0];
+    Point at = default;
     foreach (var (size, width, height) in new[] { ("full", 1360, 821), ("compact", 1034, 646) })
     {
         (window.Width, window.Height) = (width, height);
         profile.Enabled.Clear();
         Click("Import mods");
         Run(window, profile, library, size);
+    }
+    var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("ping", "-n 60 127.0.0.1") : new ProcessStartInfo("sleep", "60");
+    (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardOutput) = (false, true, true);
+    using (var game = Process.Start(start)!)
+    {
+        var plan = new LaunchPlan("", "", data, "", "", [], false, profile.Id);
+        window.Watch(game, plan);
+        Require(window.PlayLabel.Text == "Close game", "The button doesn't show that the game is open.");
+        Click("Play");
+        Save(window.OwnedWindows.Single(), "close", show: false);
+        Answer("Close game");
+        Require(File.Exists(Path.Combine(data, "knoxward", "close")), "The game was not asked to close.");
+        game.Kill();
+        game.WaitForExit();
+        for (var i = 0; i < 100 && window.PlayLabel.Text != "Play"; i++)
+        {
+            Thread.Sleep(50);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Require(window.PlayLabel.Text == "Play", "The button still says the game is open.");
     }
     var saves = Enumerable.Range(1, 9).Select(day => new SaveGame($"2026-11-{30 - day:00}_18-08-05", "Sandbox", data, new DateTime(2026, 12, 5).AddDays(-day))).ToArray();
     Save(new SavesWindow(window, profile, saves), "saves");
@@ -65,6 +88,37 @@ try
     void Type(string text)
     {
         window.Search.Text = text;
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    bool Loading(params string[] keys)
+    {
+        Dispatcher.UIThread.RunJobs();
+        return window.Mods.Items.OfType<MainWindow.ModRow>().Select(row => row.Entry.Mod.Key).SequenceEqual(keys)
+            && LoadOrder.Current(library, profile).Select(entry => entry.Mod.Key).SequenceEqual(keys);
+    }
+
+    // Drops a mod just above another one, with the mouse
+    void Drag(string key, string above, bool released = true)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.MouseDown(Place(key, 0.5), MouseButton.Left);
+        window.MouseMove(Place(key, 0.8));
+        window.MouseMove(Place(above, 0.2));
+        Dispatcher.UIThread.RunJobs();
+        if (released)
+            Release();
+
+        Point Place(string mod, double down)
+        {
+            var item = window.Mods.GetRealizedContainers().Single(item => (item.DataContext as MainWindow.ModRow)?.Entry.Mod.Key == mod);
+            return at = item.TranslatePoint(new(120, item.Bounds.Height * down), window)!.Value;
+        }
+    }
+
+    void Release()
+    {
+        window.MouseUp(at, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
     }
 
@@ -116,6 +170,24 @@ try
         Click("Add to profile");
         Require(window.Heading.Text == "Mod library" && profile.Enabled.Keys.SequenceEqual(["fixture-agent"]), "Add to profile did not apply the selected import.");
         Type("");
+        foreach (var key in new[] { "fixture-view", "fixture-buddy", "fixture-map", "fixture-limbs" })
+            profile.Enabled[key] = null;
+        profile.Order = ["fixture-buddy", "fixture-view", "fixture-limbs", "fixture-map"];
+        Click("Load order");
+        Require(Loading("fixture-buddy", "fixture-view", "fixture-limbs", "fixture-map"), "The load order isn't shown as it is.");
+        Drag("fixture-map", "fixture-view", released: false);
+        Require(window.DropLine.IsVisible, "Nothing shows where the mod will go.");
+        Save(window, "order-" + size, show: false);
+        Release();
+        Require(Loading("fixture-buddy", "fixture-map", "fixture-view", "fixture-limbs") && !window.DropLine.IsVisible, "Dragging did not move the mod.");
+        Drag("fixture-limbs", "fixture-buddy");
+        Require(Loading("fixture-buddy", "fixture-limbs", "fixture-map", "fixture-view"), "A mod was put in front of one it needs.");
+        Click("Undo");
+        Require(Loading("fixture-buddy", "fixture-map", "fixture-view", "fixture-limbs"), "Undo did not put the order back.");
+        profile.Order = ["fixture-view", "fixture-map", "fixture-buddy", "fixture-limbs"];
+        Click("Autosort");
+        Require(Loading("fixture-buddy", "fixture-view", "fixture-map", "fixture-limbs"), "Autosort did not put the framework first.");
+        Click("Library");
         Click("Pause or resume antivirus scans");
         Require(library.State.ScansPaused && window.PauseLabel.Text == "Resume scans", "Pause did not stop the queue.");
         Click("Pause or resume antivirus scans");
