@@ -31,6 +31,8 @@ public partial class MainWindow : Window
     private readonly bool fixture;
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyDictionary<string, string[]> missing = new Dictionary<string, string[]>();
+    // Mods that are off but would load anyway because an enabled mod needs them -> names of those mods
+    private Dictionary<string, List<string>> neededBy = [];
     private bool importing;
     private LibraryFilter filter;
     private bool working;
@@ -242,6 +244,10 @@ public partial class MainWindow : Window
     {
         keep ??= Current?.Mod.Key;
         missing = library.MissingDependencies();
+        neededBy = [];
+        foreach (var (key, off) in library.NeedsOffMods(Profile))
+            foreach (var item in off)
+                (neededBy.TryGetValue(item, out var names) ? names : neededBy[item] = []).Add(library.State.Entries[key].Mod.Name);
         var search = SearchText;
         Placeholder.IsVisible = search.Length == 0;
         var order = ordering ? LoadOrder.Current(library, Profile) : [];
@@ -367,6 +373,8 @@ public partial class MainWindow : Window
             details.Add($"Game builds {entry.Mod.MinBuild ?? "any"} to {entry.Mod.MaxBuild ?? "latest"}");
         if (Profile.Enabled.GetValueOrDefault(entry.Mod.Key) is { } pin)
             details.Add($"Pinned to {pin[..12]}");
+        if (!Profile.Enabled.ContainsKey(entry.Mod.Key) && neededBy.GetValueOrDefault(entry.Mod.Key) is { } by)
+            details.Add($"Off, but {string.Join(", ", by.Order())} {(by.Count == 1 ? "needs" : "need")} it. Play asks what to do.");
         DetailsBody.Text = string.Join("\n", details);
         RenderNotes(entry);
         if (entry.Issue is not null)
@@ -513,6 +521,23 @@ public partial class MainWindow : Window
         if (copies.Length != 0 && !fixture && !await EditDialog.Confirm(this, "Use this copy?",
                 $"Another copy of {entry.Mod.Name} is on:\n{string.Join("\n", copies.Select(copy => "- " + copy.Mod.Origin))}\n\nUse this one instead?\n- {entry.Mod.Origin}", "Use this copy"))
             return;
+        // Turning off a mod that another enabled mod needs would still load it, so those go off with it
+        var dependents = Profile.Enabled.ContainsKey(entry.Mod.Key) ? library.EnabledDependents(Profile, entry.Mod.Key) : [];
+        if (dependents.Length != 0)
+        {
+            var names = dependents.Select(key => library.State.Entries[key].Mod.Name).Order().ToArray();
+            if (!fixture && !await EditDialog.Confirm(this, "Other mods need this one",
+                    $"{string.Join("\n", names.Take(10))}{(names.Length > 10 ? $"\nand {names.Length - 10} more" : "")}\n\n"
+                    + $"{(names.Length == 1 ? "needs" : "need")} {entry.Mod.Name}. Turning it off turns {(names.Length == 1 ? "that one" : "those")} off too.",
+                    names.Length == 1 ? "Turn both off" : "Turn them all off"))
+            {
+                Refresh(entry.Mod.Key);
+                Status.Text = $"Kept {entry.Mod.Name} on.";
+                return;
+            }
+            foreach (var key in dependents)
+                Profile.Enabled.Remove(key);
+        }
         foreach (var copy in copies)
             Profile.Enabled.Remove(copy.Mod.Key);
         var enabled = !Profile.Enabled.Remove(entry.Mod.Key);
@@ -522,6 +547,9 @@ public partial class MainWindow : Window
         Refresh(entry.Mod.Key);
         if (enabled)
             StartIndexing();
+        if (!enabled)
+            Status.Text = dependents.Length == 0 ? $"{entry.Mod.Name} disabled in {Profile.Name}."
+                : $"{entry.Mod.Name} and {dependents.Length} {(dependents.Length == 1 ? "mod that needs it" : "mods that need it")} disabled in {Profile.Name}.";
         if (enabled)
             Status.Text = copies.Length != 0 ? $"Now using {entry.Mod.Origin} for {entry.Mod.Name} in {Profile.Name}."
                 : $"{entry.Mod.Name} enabled in {Profile.Name}."
@@ -1117,12 +1145,14 @@ public partial class MainWindow : Window
             return;
         var profile = Profile;
         await AskAboutSaves(profile);
+        var leaveOut = await AskAboutOffMods(profile);
         await Work(async (progress, token) =>
         {
             Selection choice;
             while (true)
             {
-                choice = await library.Verify(profile, text => progress($"Checking mods before launch. {text}"), token, allowNewScans: !library.State.ScansPaused);
+                choice = await library.Verify(profile, text => progress($"Checking mods before launch. {text}"), token,
+                    allowNewScans: !library.State.ScansPaused, leaveOut: leaveOut);
                 var undecided = choice.Skipped.Where(item => item.Review is not null).ToArray();
                 if (undecided.Length == 0)
                     break;
@@ -1155,8 +1185,32 @@ public partial class MainWindow : Window
             token.ThrowIfCancellationRequested();
             var game = GameLaunch.Start(plan);
             await Dispatcher.UIThread.InvokeAsync(() => Watch(game, plan));
-            return $"{profile.Name} is running" + (choice.Skipped.Count == 0 ? "." : $" without {string.Join(", ", choice.Skipped.Select(item => item.Entry.Mod.Name))}.");
+            var without = choice.Skipped.Select(item => item.Entry.Mod.Name).Concat(leaveOut.Select(key => library.State.Entries[key].Mod.Name)).ToArray();
+            return $"{profile.Name} is running" + (without.Length == 0 ? "." : $" without {string.Join(", ", without)}.");
         }, canScan: true);
+    }
+
+    // An enabled mod that needs a mod that's off would load it anyway; the player picks which way it goes
+    private async Task<IReadOnlyCollection<string>> AskAboutOffMods(Profile profile)
+    {
+        var needs = library.NeedsOffMods(profile);
+        if (needs.Count == 0)
+            return [];
+        string Name(string key) => library.State.Entries.GetValueOrDefault(key)?.Mod.Name ?? key;
+        var off = needs.Values.SelectMany(keys => keys).Distinct().ToArray();
+        var lines = needs.Select(pair => $"{Name(pair.Key)} needs {string.Join(", ", pair.Value.Select(Name))}").Order().ToArray();
+        var prompt = $"{(off.Length == 1 ? "A mod that is" : "Mods that are")} off in {profile.Name} {(off.Length == 1 ? "is" : "are")} needed by mods that are on:\n\n"
+            + string.Join("\n", lines.Take(10)) + (lines.Length > 10 ? $"\nand {lines.Length - 10} more" : "")
+            + $"\n\nTurn {(off.Length == 1 ? "it" : "them")} on, or play without the mods that need {(off.Length == 1 ? "it" : "them")}.";
+        if (await EditDialog.Confirm(this, "Needed mods are off", prompt, off.Length == 1 ? "Turn it on" : "Turn them on", no: "Play without those"))
+        {
+            foreach (var key in off)
+                profile.Enabled.TryAdd(key, null);
+            library.Save();
+            Refresh();
+            return [];
+        }
+        return needs.Keys.ToArray();
     }
 
     internal void Watch(Process game, LaunchPlan? plan)
@@ -1285,7 +1339,9 @@ public partial class MainWindow : Window
         public string Status => GameBuild.Problem(Entry.Mod, window.library.State.GameBuild) is not null ? "Wrong game build"
             : window.Profile.Enabled.ContainsKey(Entry.Mod.Key) && window.Profile.Errors.Any(error => error.Key == Entry.Mod.Key) && !window.ordering ? "Had errors"
             : window.clashes.Any(conflict => !conflict.Decided && (window.ordering || !conflict.Fixable) && (conflict.Loser == Entry.Mod.Key || conflict.Winner == Entry.Mod.Key)) ? "Conflict"
-            : Incomplete ? "Missing dependency" : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
+            : Incomplete ? "Missing dependency"
+            : !Enabled && window.neededBy.GetValueOrDefault(Entry.Mod.Key) is { } by ? $"Needed by {by.Count} {(by.Count == 1 ? "mod" : "mods")}"
+            : window.Profile.Enabled.GetValueOrDefault(Entry.Mod.Key) is not null ? "Pinned"
             : Entry.Missing ? "Source missing" : Entry.Issue is not null ? "Scan blocked"
             : window.library.SkipsScan(Entry) ? window.Profile.Enabled.ContainsKey(Entry.Mod.Key) ? "Enabled" : "Detected"
             : Entry.Current is { AntivirusSkipped: true, Decision: VersionDecision.Approved } ? "Allowed unscanned"
@@ -1302,6 +1358,7 @@ public partial class MainWindow : Window
             "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "Danger",
             "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "Attention",
             "Enabled" or "Allowed" or "Pinned" => "Positive",
+            { } text when text.StartsWith("Needed by", StringComparison.Ordinal) => "Attention",
             _ => "Muted"
         });
         public IBrush StatusBackground => Resource(Status switch
@@ -1309,6 +1366,7 @@ public partial class MainWindow : Window
             "Scan blocked" or "Won't load" or "Source missing" or "Wrong game build" => "DangerSurface",
             "Missing dependency" or "Needs decision" or "Virus scan pending" or "Allowed unscanned" or "Conflict" or "Had errors" => "AttentionSurface",
             "Enabled" or "Allowed" or "Pinned" => "PositiveSurface",
+            { } text when text.StartsWith("Needed by", StringComparison.Ordinal) => "AttentionSurface",
             _ => "Raised"
         });
 

@@ -341,6 +341,16 @@ try
     tester.Enabled[needsKey] = null;
     Require(library.Resolve(tester).Any(entry => entry.Mod.Key == "steam:3787481250:MPOptimizer") && library.Resolve(tester).All(entry => entry.Mod.Key != copyKey),
         "With no copy on, the Workshop copy of a dependency was not picked.");
+    const string pzoKey = "steam:3787481250:MPOptimizer";
+    Require(library.NeedsOffMods(tester) is { Count: 1 } needsOff && needsOff[needsKey].SequenceEqual([pzoKey]),
+        "A mod that is off but needed by an enabled mod was not reported (the PZO engine must not count).");
+    var leftOutRun = await library.Verify(tester, _ => { }, leaveOut: [needsKey]);
+    Require(leftOutRun.Versions.Count == 0 && leftOutRun.Skipped.Count == 0, "Leaving out a mod still loaded the mod it needs.");
+    var both = new Profile();
+    both.Enabled[needsKey] = null;
+    both.Enabled[pzoKey] = null;
+    Require(library.NeedsOffMods(both).Count == 0 && library.EnabledDependents(both, pzoKey).SequenceEqual([needsKey]) && library.EnabledDependents(both, needsKey).Length == 0,
+        "The mods that need an enabled mod were not found.");
     tester.Enabled[copyKey] = null;
     Require(library.Resolve(tester).Any(entry => entry.Mod.Key == copyKey), "The local copy the player turned on was not used.");
     tester.Enabled["steam:3787481250:MPOptimizer"] = null;

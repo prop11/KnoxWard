@@ -254,6 +254,18 @@ try
         Click("Autosort");
         Require(Loading("fixture-buddy", "fixture-view", "fixture-map", "fixture-limbs"), "Autosort did not put the framework first.");
         Click("Library");
+        Select("fixture-buddy");
+        Dispatcher.UIThread.RunJobs();
+        window.ToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        Require(profile.Enabled.Keys.Order().SequenceEqual(["fixture-agent", "fixture-map"]), "Turning off a mod left the mods that need it on, so it would still load.");
+        profile.Enabled["fixture-limbs"] = null;
+        Click("Library");
+        Require(window.Mods.Items.OfType<MainWindow.ModRow>().Single(row => row.Entry.Mod.Key == "fixture-buddy").Status == "Needed by 1 mod"
+            && window.DetailsBody.Text!.Contains("Project Real Limbs needs it", StringComparison.Ordinal),
+            "A mod that is off but will load for another mod looks off.");
+        Save(window, "needed-by-" + size);
+        profile.Enabled.Remove("fixture-limbs");
         Click("Pause or resume virus scans");
         Require(library.State.ScansPaused && window.PauseLabel.Text == "Resume virus scans", "Pause did not stop the queue.");
         Click("Pause or resume virus scans");

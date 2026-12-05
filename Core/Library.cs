@@ -425,6 +425,37 @@ public sealed class Library(string root, IAntivirus scanner)
         return (added.Length - broken.Length, wanted.Length - added.Length + broken.Length);
     }
 
+    /// <summary>
+    /// Enabled mods that would bring in a mod that is off in this profile, each with the keys of those mods. Resolve
+    /// pulls in whatever a mod requires, so turning off a mod another one needs used to load it anyway. The PZO
+    /// engine isn't counted: it always comes along with the PZO mod.
+    /// </summary>
+    public IReadOnlyDictionary<string, string[]> NeedsOffMods(Profile profile)
+    {
+        var result = new Dictionary<string, string[]>();
+        foreach (var key in profile.Enabled.Keys)
+        {
+            if (!State.Entries.ContainsKey(key))
+                continue;
+            IReadOnlyList<LibraryEntry> needed;
+            try { needed = Resolve(profile, [key]); }
+            catch (Exception error) when (error is MissingDependencyException or InvalidDataException) { continue; }
+            var off = needed.Where(entry => !profile.Enabled.ContainsKey(entry.Mod.Key) && !Discovery.IsOptimiserEngine(entry.Mod))
+                .Select(entry => entry.Mod.Key).ToArray();
+            if (off.Length != 0)
+                result[key] = off;
+        }
+        return result;
+    }
+
+    /// <summary>The enabled mods that need this one, directly or through another mod.</summary>
+    public string[] EnabledDependents(Profile profile, string key) => profile.Enabled.Keys.Where(other => other != key && State.Entries.ContainsKey(other))
+        .Where(other =>
+        {
+            try { return Resolve(profile, [other]).Any(entry => entry.Mod.Key == key); }
+            catch (Exception error) when (error is MissingDependencyException or InvalidDataException) { return false; }
+        }).ToArray();
+
     public IReadOnlyList<LibraryEntry> Resolve(Profile profile, IEnumerable<string>? only = null)
     {
         var ordered = new List<LibraryEntry>();
@@ -485,12 +516,15 @@ public sealed class Library(string root, IAntivirus scanner)
 
     /// <summary>The mods that may load. One that isn't allowed, or can't be checked, is left out along with whatever needs it.</summary>
     public async Task<Selection> Verify(Profile profile, Action<string> progress, CancellationToken cancellationToken = default,
-        bool allowNewScans = true)
+        bool allowNewScans = true, IReadOnlyCollection<string>? leaveOut = null)
     {
         ApplyStops();
         var versions = new List<Revision>();
         var skipped = new List<SkippedMod>();
-        foreach (var entry in Resolve(profile))
+        var roots = leaveOut is { Count: > 0 }
+            ? LoadOrder.Current(this, profile).Select(entry => entry.Mod.Key).Concat(profile.Enabled.Keys).Distinct().Where(key => !leaveOut.Contains(key)).ToArray()
+            : null;
+        foreach (var entry in Resolve(profile, roots))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
