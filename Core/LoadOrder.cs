@@ -234,12 +234,13 @@ public static partial class LoadOrder
     {
         var available = library.State.Entries.Values.Where(entry => !entry.Missing && entry.Mod.Package).OrderByDescending(entry => entry.Mod.WorkshopId is not null)
             .DistinctBy(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase).ToDictionary(entry => entry.Mod.ModId, StringComparer.OrdinalIgnoreCase);
-        var entries = ids.Select(id => available.GetValueOrDefault(id)).OfType<LibraryEntry>().ToArray();
+        var distinct = ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var entries = distinct.Select(id => available.GetValueOrDefault(id)).OfType<LibraryEntry>().ToArray();
         profile.Enabled.Clear();
-        library.EnableAll(profile, entries);
-        profile.Order = [.. Settle(entries.Select(entry => entry.Mod).Where(mod => profile.Enabled.ContainsKey(mod.Key)).ToArray()).Select(mod => mod.Key)];
+        library.EnableAvailable(profile, entries, entry => entry.Issue is null && entry.Current?.Decision != VersionDecision.Denied);
+        profile.Order = [.. entries.Select(entry => entry.Mod.Key).Where(profile.Enabled.ContainsKey)];
         library.Save();
-        return (profile.Enabled.Count, ids.Count - profile.Enabled.Count);
+        return (profile.Enabled.Count, distinct.Length - profile.Enabled.Count);
     }
 
     /// <summary>

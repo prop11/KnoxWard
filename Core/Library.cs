@@ -406,6 +406,13 @@ public sealed class Library(string root, IAntivirus scanner)
     /// </summary>
     public (int Added, int LeftOut) EnableAll(Profile profile, IEnumerable<LibraryEntry> entries)
     {
+        var result = EnableAvailable(profile, entries);
+        Save();
+        return result;
+    }
+
+    internal (int Added, int LeftOut) EnableAvailable(Profile profile, IEnumerable<LibraryEntry> entries, Func<LibraryEntry, bool>? canUse = null)
+    {
         var ids = profile.Enabled.Keys.Select(key => State.Entries.GetValueOrDefault(key)?.Mod).OfType<Mod>()
             .Where(mod => mod.Package).Select(mod => mod.ModId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var wanted = entries.Where(entry => !profile.Enabled.ContainsKey(entry.Mod.Key)).ToArray();
@@ -416,12 +423,15 @@ public sealed class Library(string root, IAntivirus scanner)
             profile.Enabled[key] = null;
         var broken = added.Where(key =>
         {
-            try { Resolve(profile, [key]); return false; }
+            try
+            {
+                var required = Resolve(profile, [key]);
+                return canUse is not null && !required.All(canUse);
+            }
             catch (Exception error) when (error is MissingDependencyException or InvalidDataException) { return true; }
         }).ToArray();
         foreach (var key in broken)
             profile.Enabled.Remove(key);
-        Save();
         return (added.Length - broken.Length, wanted.Length - added.Length + broken.Length);
     }
 

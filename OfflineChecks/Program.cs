@@ -387,11 +387,14 @@ try
     Directory.CreateDirectory(Path.Combine(home, "mods", "sortWords", "42", "media", "lua", "shared", "Translate", "FR"));
     library.Import(Discovery.Find(home: home, libraries: [steam]));
     Directory.CreateDirectory(Path.Combine(home, "mods"));
-    File.WriteAllText(Path.Combine(home, "mods", "default.txt"), "VERSION = 1,\n\nmods\n{\n    mod = \\Town,\n    mod = Addon,\n    mod = NotInstalled,\n    mod = Early,\n}\n\nmaps\n{\n    map = Town,\n}\n");
+    File.WriteAllText(Path.Combine(home, "mods", "default.txt"), "VERSION = 1,\n\nmods\n{\n    mod = \\Town,\n    mod = Addon,\n    mod = NotInstalled,\n    mod = Early,\n    mod = Vehicles,\n    mod = Toolkit,\n}\n\nmaps\n{\n    map = Town,\n}\n");
     var matched = new Profile();
     matched.Enabled["steam:3787481250:MPOptimizer"] = null;
-    Require(LoadOrder.UseNormalGame(library, matched, home) == (3, 1) && LoadOrder.Current(library, matched).Select(entry => entry.Mod.ModId).SequenceEqual(["Town", "Addon", "Early"]),
+    Require(LoadOrder.UseNormalGame(library, matched, home) == (5, 1)
+        && LoadOrder.Current(library, matched).Select(entry => entry.Mod.ModId).SequenceEqual(["Town", "Addon", "Early", "Vehicles", "Toolkit"]),
         "The normal game's mods and order were not taken over.");
+    Require(library.Resolve(matched).Select(entry => entry.Mod.ModId).SequenceEqual(["Town", "Toolkit", "Vehicles", "Addon", "Early"]),
+        "Launch dependency order changed after importing the normal game's mod list.");
     File.Delete(Path.Combine(home, "mods", "default.txt"));
     var sorting = new Profile { ShareSaves = false };
     library.EnableAll(sorting, library.State.Entries.Values.Where(entry => entry.Mod.Source.Contains("sort", StringComparison.Ordinal)));
@@ -427,6 +430,19 @@ try
     sorting.Strict = true;
     GameLaunch.Prepare(library, sorting, inUse, home);
     Require(!new DirectoryInfo(Path.Combine(visible, "mods")).EnumerateDirectories().Any(item => item.LinkTarget is not null) && Directory.Exists(forgotten), "The strict sandbox could reach the player's mods.");
+
+    var blockedImport = library.State.Entries[Key("Town")];
+    var deniedImport = library.State.Entries[Key("Toolkit")];
+    antivirus.Block = true;
+    await ExpectAsync<InvalidDataException>(() => library.Refresh(blockedImport, _ => { }));
+    antivirus.Block = false;
+    library.Decide(deniedImport, await library.Refresh(deniedImport, _ => { }), approve: false);
+    var (importIds, _) = LoadOrder.Parse("Mods=Words;Town;Addon;Toolkit;Early;NotInstalled");
+    Require(LoadOrder.UseList(library, matched, importIds) == (2, 4)
+        && LoadOrder.Current(library, matched).Select(entry => entry.Mod.ModId).SequenceEqual(["Words", "Early"])
+        && !matched.Enabled.ContainsKey(blockedImport.Mod.Key) && !matched.Enabled.ContainsKey(deniedImport.Mod.Key)
+        && library.NeedsOffMods(matched).Count == 0,
+        "A list import enabled a scan-blocked or denied mod, or a mod that requires one.");
 
     // Conflicts: what the game really resolves by load order, and what it doesn't
     {

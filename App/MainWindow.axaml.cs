@@ -511,7 +511,7 @@ public partial class MainWindow : Window
         selected.Clear();
         importing = ordering = false;
         Refresh();
-        Status.Text = $"{Profile.Name} now has the normal game's {added} mods and load order." + (leftOut == 0 ? "" : $" {leftOut} could not be found, or need something that is missing.");
+        Status.Text = $"Imported {added} mods from the normal game in their original order." + (leftOut == 0 ? "" : $" {leftOut} could not be added.");
     }
 
     private void ClearSelection(object sender, RoutedEventArgs e)

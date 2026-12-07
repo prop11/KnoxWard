@@ -86,6 +86,8 @@ When you turn on two mods from the same Workshop item that look like versions of
 
 In a profile's settings, **Copy list** and **Save to file** give the profile's mods in the Mods= and WorkshopItems= form a dedicated server's settings use, so the list also works for a server. **Import from file** or **Import from clipboard** reads such a list, or a server's settings file, and gives the profile those mods in that order. It offers to open the Workshop pages of any mods you don't have yet.
 
+Importing a mod list or matching the normal game leaves scan-blocked and denied mods off, along with mods that require them.
+
 Zomboid saves keep their own mod list. If your last save doesn't use a mod you enabled, KnoxWard offers to add it when you press **Play**. It never takes mods out of a save.
 
 A mod always loads after the ones it needs. Your order also applies to saves the profile already has, without changing which mods they use. Saves shared with the normal game keep their own order.
